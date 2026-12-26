@@ -685,3 +685,224 @@ export async function stockConsumptionReport(
 
   return { totalGrams: byIngredient.reduce((acc, l) => acc + l.grams, 0), byIngredient };
 }
+
+// ---------------------------------------------------------------------
+// Manual stock moves (phase 4): opening balances & counts, wastage,
+// and free adjustments. All append-only stock_movement rows with
+// ref_type 'manual' — a correction is another movement, never an edit,
+// exactly like the rest of the ledger. These reasons sit in their own
+// buckets, so they never touch the intake ('purchase') or consumption
+// reports.
+// ---------------------------------------------------------------------
+
+export type ManualStockReason = 'count' | 'wastage' | 'adjustment';
+
+/** The stock on hand for one ingredient, in grams (net of all movements). */
+export async function ingredientGramsOnHand(db: Kysely<Database>, ingredientId: number): Promise<number> {
+  const row = await db
+    .selectFrom('stock_movement')
+    .select((eb) => eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams'))
+    .where('ingredient_id', '=', ingredientId)
+    .executeTakeFirst();
+  return Number(row?.grams ?? 0);
+}
+
+async function requireActiveIngredient(db: Kysely<Database>, ingredientId: number): Promise<{ id: number; name: string }> {
+  const ingredient = await db.selectFrom('ingredient').select(['id', 'name', 'active']).where('id', '=', ingredientId).executeTakeFirst();
+  if (!ingredient) throw new Error(`ingredient ${ingredientId} not found`);
+  if (ingredient.active === 0) throw new Error('that ingredient is no longer active');
+  return { id: ingredient.id, name: ingredient.name };
+}
+
+/** The result of a manual stock move: the ingredient and its new on-hand. */
+export interface ManualStockResult {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly grams: number;
+}
+
+/** Insert one manual movement (grams signed, non-zero) and audit it. */
+async function insertManualMovement(
+  db: Kysely<Database>,
+  input: { ingredientId: number; ingredientName: string; grams: number; reason: ManualStockReason; note: string | null },
+  actor: StockActor,
+): Promise<ManualStockResult> {
+  const now = new Date().toISOString();
+  await db
+    .insertInto('stock_movement')
+    .values({
+      ingredient_id: input.ingredientId,
+      grams: input.grams,
+      cost_minor: 0,
+      reason: input.reason,
+      ref_type: 'manual',
+      ref_id: null,
+      note: input.note,
+      created_by: actor.actorId,
+      created_at: now,
+    })
+    .execute();
+  await recordAudit(db, {
+    actorId: actor.actorId,
+    terminalId: actor.terminalId,
+    action: `stock.${input.reason}`,
+    entity: 'ingredient',
+    entityId: input.ingredientId,
+    after: { grams: input.grams, note: input.note },
+  });
+  return { ingredientId: input.ingredientId, ingredientName: input.ingredientName, grams: await ingredientGramsOnHand(db, input.ingredientId) };
+}
+
+/**
+ * Reconcile an ingredient to a physical count (also the way to set an
+ * opening balance): the operator enters the grams actually on hand, and a
+ * single movement for the difference (reason 'count') brings the running
+ * total to it. A count equal to what's already recorded writes nothing.
+ */
+export async function recordStockCount(
+  db: Kysely<Database>,
+  input: { ingredientId: number; countedGrams: number; note?: string | undefined },
+  actor: StockActor,
+): Promise<ManualStockResult> {
+  if (!Number.isInteger(input.countedGrams) || input.countedGrams < 0) throw new Error('a stock count must be zero or more grams');
+  const ingredient = await requireActiveIngredient(db, input.ingredientId);
+  const current = await ingredientGramsOnHand(db, input.ingredientId);
+  const delta = input.countedGrams - current;
+  const note = input.note?.trim() ? input.note.trim() : null;
+  if (delta === 0) return { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: current };
+  return insertManualMovement(db, { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: delta, reason: 'count', note }, actor);
+}
+
+/**
+ * Record wastage — stock thrown away (spoiled, dropped, burnt). The grams
+ * are a positive amount; the movement is negative, so on-hand drops.
+ */
+export async function recordWastage(
+  db: Kysely<Database>,
+  input: { ingredientId: number; grams: number; note?: string | undefined },
+  actor: StockActor,
+): Promise<ManualStockResult> {
+  if (!Number.isInteger(input.grams) || input.grams <= 0) throw new Error('wastage must be more than zero grams');
+  const ingredient = await requireActiveIngredient(db, input.ingredientId);
+  const note = input.note?.trim() ? input.note.trim() : null;
+  return insertManualMovement(db, { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: -input.grams, reason: 'wastage', note }, actor);
+}
+
+/**
+ * A free manual adjustment: add (positive) or remove (negative) grams, for
+ * a correction that is neither a count nor wastage. Non-zero.
+ */
+export async function recordStockAdjustment(
+  db: Kysely<Database>,
+  input: { ingredientId: number; grams: number; note?: string | undefined },
+  actor: StockActor,
+): Promise<ManualStockResult> {
+  if (!Number.isInteger(input.grams) || input.grams === 0) throw new Error('an adjustment needs a non-zero number of grams');
+  const ingredient = await requireActiveIngredient(db, input.ingredientId);
+  const note = input.note?.trim() ? input.note.trim() : null;
+  return insertManualMovement(db, { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: input.grams, reason: 'adjustment', note }, actor);
+}
+
+/**
+ * One ingredient's recent movements — every reason, newest first — so the
+ * operator can see where the stock went: purchases in, bills out, counts,
+ * wastage and adjustments, with who recorded each.
+ */
+export interface StockMovementEntry {
+  readonly id: number;
+  readonly grams: number;
+  readonly costMinor: Paisa;
+  readonly reason: string;
+  readonly refType: string | null;
+  readonly refId: number | null;
+  readonly note: string | null;
+  readonly createdAt: string;
+  readonly createdByName: string | null;
+}
+
+export async function stockLedger(
+  db: Kysely<Database>,
+  ingredientId: number,
+  opts: { limit?: number | undefined } = {},
+): Promise<StockMovementEntry[]> {
+  const rows = await db
+    .selectFrom('stock_movement')
+    .leftJoin('user as creator', 'creator.id', 'stock_movement.created_by')
+    .select([
+      'stock_movement.id as id',
+      'stock_movement.grams as grams',
+      'stock_movement.cost_minor as cost_minor',
+      'stock_movement.reason as reason',
+      'stock_movement.ref_type as ref_type',
+      'stock_movement.ref_id as ref_id',
+      'stock_movement.note as note',
+      'stock_movement.created_at as created_at',
+      'creator.name as created_by_name',
+    ])
+    .where('stock_movement.ingredient_id', '=', ingredientId)
+    .orderBy('stock_movement.created_at', 'desc')
+    .orderBy('stock_movement.id', 'desc')
+    .limit(Math.min(Math.max(opts.limit ?? 100, 1), 500))
+    .execute();
+  return rows.map((row) => ({
+    id: row.id,
+    grams: Number(row.grams),
+    costMinor: Number(row.cost_minor) as Paisa,
+    reason: row.reason,
+    refType: row.ref_type,
+    refId: row.ref_id,
+    note: row.note,
+    createdAt: row.created_at,
+    createdByName: row.created_by_name,
+  }));
+}
+
+/**
+ * "Wastage & adjustments" over a shift or date range: per ingredient, the
+ * grams written off as wastage and the net manual change (counts +
+ * adjustments), plus the total wastage. Its own view, separate from what
+ * came in (purchases) and what went out (bills).
+ */
+export interface StockAdjustmentLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly wastageGrams: number;
+  readonly adjustmentGrams: number;
+}
+
+export interface StockAdjustmentReport {
+  readonly totalWastageGrams: number;
+  readonly byIngredient: StockAdjustmentLine[];
+}
+
+export async function stockAdjustmentReport(
+  db: Kysely<Database>,
+  opts: { fromInclusive?: string | undefined; toExclusive?: string | undefined } = {},
+): Promise<StockAdjustmentReport> {
+  let query = db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .where('stock_movement.reason', 'in', ['count', 'wastage', 'adjustment']);
+  if (opts.fromInclusive) query = query.where('stock_movement.created_at', '>=', opts.fromInclusive);
+  if (opts.toExclusive) query = query.where('stock_movement.created_at', '<', opts.toExclusive);
+
+  const rows = await query
+    .select(['stock_movement.ingredient_id as ingredient_id', 'ingredient.name as ingredient_name', 'stock_movement.reason as reason', 'stock_movement.grams as grams'])
+    .execute();
+
+  const by = new Map<number, { name: string; wastage: number; adjustment: number }>();
+  for (const row of rows) {
+    const entry = by.get(row.ingredient_id) ?? { name: row.ingredient_name, wastage: 0, adjustment: 0 };
+    const grams = Number(row.grams);
+    if (row.reason === 'wastage') entry.wastage += -grams;
+    else entry.adjustment += grams;
+    by.set(row.ingredient_id, entry);
+  }
+
+  const byIngredient: StockAdjustmentLine[] = [...by.entries()]
+    .map(([ingredientId, { name, wastage, adjustment }]) => ({ ingredientId, ingredientName: name, wastageGrams: wastage, adjustmentGrams: adjustment }))
+    .filter((line) => line.wastageGrams !== 0 || line.adjustmentGrams !== 0)
+    .sort((a, b) => b.wastageGrams - a.wastageGrams || a.ingredientName.localeCompare(b.ingredientName));
+
+  return { totalWastageGrams: byIngredient.reduce((acc, l) => acc + l.wastageGrams, 0), byIngredient };
+}

@@ -14,6 +14,9 @@ import type {
   StockOnHandLine,
   StockIntakeReport,
   StockConsumptionReport,
+  StockAdjustmentReport,
+  StockMovementEntry,
+  ManualStockResult,
   FloorBoard,
   PaymentAccount,
   OrderHistory,
@@ -820,6 +823,41 @@ export function useStockConsumptionReport(params: DateRange): UseQueryResult<Sto
     queryKey: ['stock-consumption', params],
     queryFn: () => api.get<StockConsumptionReport>(`/api/reports/stock-consumption${query({ ...params })}`),
   });
+}
+
+export function useStockAdjustmentReport(params: DateRange): UseQueryResult<StockAdjustmentReport> {
+  return useQuery({
+    queryKey: ['stock-adjustments', params],
+    queryFn: () => api.get<StockAdjustmentReport>(`/api/reports/stock-adjustments${query({ ...params })}`),
+  });
+}
+
+export function useStockLedger(ingredientId: number | null): UseQueryResult<StockMovementEntry[]> {
+  return useQuery({
+    queryKey: ['stock-ledger', ingredientId],
+    queryFn: () => api.get<StockMovementEntry[]>(`/api/stock/${ingredientId}/movements`),
+    enabled: ingredientId !== null,
+  });
+}
+
+/** Every manual move refreshes the on-hand, the ledger and the reports. */
+function useStockMoveInvalidate() {
+  return useInvalidateOnSuccess(['stock', 'stock-ledger', 'stock-adjustments', 'stock-intake', 'stock-consumption']);
+}
+
+export function useRecordStockCount(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; countedGrams: number; note?: string }> {
+  const invalidate = useStockMoveInvalidate();
+  return useMutation({ mutationFn: (body) => api.post<ManualStockResult>('/api/stock/count', body), onSuccess: invalidate });
+}
+
+export function useRecordWastage(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; grams: number; note?: string }> {
+  const invalidate = useStockMoveInvalidate();
+  return useMutation({ mutationFn: (body) => api.post<ManualStockResult>('/api/stock/wastage', body), onSuccess: invalidate });
+}
+
+export function useRecordStockAdjustment(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; grams: number; note?: string }> {
+  const invalidate = useStockMoveInvalidate();
+  return useMutation({ mutationFn: (body) => api.post<ManualStockResult>('/api/stock/adjust', body), onSuccess: invalidate });
 }
 
 export function useItemOwnership(itemId: number | null): UseQueryResult<OwnershipShare[]> {

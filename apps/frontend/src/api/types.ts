@@ -538,6 +538,39 @@ export interface StockConsumptionReport {
   byIngredient: StockConsumptionLine[];
 }
 
+/** The result of a manual stock move: the ingredient and its new on-hand. */
+export interface ManualStockResult {
+  ingredientId: number;
+  ingredientName: string;
+  grams: number;
+}
+
+/** One movement in an ingredient's ledger (every reason). */
+export interface StockMovementEntry {
+  id: number;
+  grams: number;
+  costMinor: Paisa;
+  reason: string;
+  refType: string | null;
+  refId: number | null;
+  note: string | null;
+  createdAt: string;
+  createdByName: string | null;
+}
+
+export interface StockAdjustmentLine {
+  ingredientId: number;
+  ingredientName: string;
+  wastageGrams: number;
+  adjustmentGrams: number;
+}
+
+/** "Wastage & adjustments" over a period, per ingredient. */
+export interface StockAdjustmentReport {
+  totalWastageGrams: number;
+  byIngredient: StockAdjustmentLine[];
+}
+
 export interface PurchaseGroupLine {
   id: number;
   name: string;

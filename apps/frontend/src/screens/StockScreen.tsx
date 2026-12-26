@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useStockConsumptionReport, useStockIntakeReport, useStockOnHand, type DateRange } from '../api/hooks.js';
+import {
+  useRecordStockAdjustment,
+  useRecordStockCount,
+  useRecordWastage,
+  useStockAdjustmentReport,
+  useStockConsumptionReport,
+  useStockIntakeReport,
+  useStockLedger,
+  useStockOnHand,
+  type DateRange,
+} from '../api/hooks.js';
+import type { StockOnHandLine } from '../api/types.js';
 import { ErrorBanner, Loading, Money } from '../components/ui.tsx';
 import { formatGrams } from './PurchasesScreen.tsx';
 
@@ -13,23 +24,58 @@ function firstOfMonth(): string {
   return localDay(new Date(now.getFullYear(), now.getMonth(), 1));
 }
 
+/** Grams from a quantity string + unit, or null when not a positive number. */
+function parseGrams(qty: string, unit: 'kg' | 'g'): number | null {
+  if (!/^\d*\.?\d+$/.test(qty)) return null;
+  const n = Number(qty);
+  if (!(n > 0)) return null;
+  const grams = unit === 'kg' ? Math.round(n * 1000) : Math.round(n);
+  return grams > 0 ? grams : null;
+}
+
+/** A readable label for a movement's reason. */
+function reasonLabel(reason: string): string {
+  switch (reason) {
+    case 'purchase':
+      return 'Purchase';
+    case 'purchase_void':
+      return 'Purchase voided';
+    case 'consumption':
+      return 'Sold (recipe)';
+    case 'consumption_void':
+      return 'Refund returned';
+    case 'count':
+      return 'Count';
+    case 'wastage':
+      return 'Wastage';
+    case 'adjustment':
+      return 'Adjustment';
+    default:
+      return reason;
+  }
+}
+
 /**
- * Inventory stock (phase 2): what's on hand right now, and what came in
- * over a chosen period with the money spent on it — the "what came in vs
- * what it cost" view. Stock rises from purchases that carry stock lines;
- * going out (recipes consumed when a bill is paid) is phase 3.
+ * Inventory stock. Phase 2 showed what's on hand and what came in; phase 3
+ * added what went out; phase 4 adds manual control — set a count or opening
+ * balance, record wastage, make an adjustment — plus each ingredient's
+ * movement history and a wastage/adjustments report.
  *
  * Stock on hand is a record, not a limit: a negative figure is shown as a
  * warning, never blocks anything.
  */
 export function StockScreen(): JSX.Element {
   const onHand = useStockOnHand();
+  const [manageId, setManageId] = useState<number | null>(null);
 
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(localDay(new Date()));
   const range: DateRange = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   const intake = useStockIntakeReport(range);
   const consumption = useStockConsumptionReport(range);
+  const adjustments = useStockAdjustmentReport(range);
+
+  const managed = onHand.data?.find((l) => l.ingredientId === manageId) ?? null;
 
   return (
     <div className="col">
@@ -59,6 +105,7 @@ export function StockScreen(): JSX.Element {
                 <tr>
                   <th>Ingredient</th>
                   <th className="num">On hand</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -76,6 +123,11 @@ export function StockScreen(): JSX.Element {
                       ) : (
                         formatGrams(line.grams)
                       )}
+                    </td>
+                    <td className="num">
+                      <button className="ghost" onClick={() => setManageId(manageId === line.ingredientId ? null : line.ingredientId)}>
+                        {manageId === line.ingredientId ? 'Close' : 'Manage'}
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -136,6 +188,9 @@ export function StockScreen(): JSX.Element {
         </div>
       </div>
 
+      {/* Manage one ingredient: count / wastage / adjust + its history */}
+      {managed && <StockManagePanel key={managed.ingredientId} line={managed} />}
+
       {/* What went out — the mirror of "what came in", same period */}
       <div className="card col">
         <h3 style={{ margin: 0 }}>What went out ({from || '…'} → {to || '…'})</h3>
@@ -164,6 +219,198 @@ export function StockScreen(): JSX.Element {
           </table>
         )}
       </div>
+
+      {/* Wastage & adjustments over the same period */}
+      <div className="card col">
+        <h3 style={{ margin: 0 }}>Wastage &amp; adjustments ({from || '…'} → {to || '…'})</h3>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Stock written off as wastage, and the net of manual counts and adjustments, over this period.
+        </p>
+        {adjustments.isLoading && <Loading />}
+        <ErrorBanner error={adjustments.error} />
+        {adjustments.data && adjustments.data.byIngredient.length === 0 && <p className="muted">No wastage or adjustments recorded over this period.</p>}
+        {adjustments.data && adjustments.data.byIngredient.length > 0 && (
+          <>
+            <div className="total-line grand">
+              <span>Total wastage</span>
+              <span>{formatGrams(adjustments.data.totalWastageGrams)}</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Ingredient</th>
+                  <th className="num">Wastage</th>
+                  <th className="num">Net adjustment</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adjustments.data.byIngredient.map((line) => (
+                  <tr key={line.ingredientId}>
+                    <td>{line.ingredientName}</td>
+                    <td className="num">{line.wastageGrams === 0 ? <span className="muted">—</span> : formatGrams(line.wastageGrams)}</td>
+                    <td className="num">
+                      {line.adjustmentGrams === 0 ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        `${line.adjustmentGrams > 0 ? '+' : ''}${formatGrams(line.adjustmentGrams)}`
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Count / wastage / adjust an ingredient, with its recent movement history. */
+function StockManagePanel({ line }: { line: StockOnHandLine }): JSX.Element {
+  const count = useRecordStockCount();
+  const wastage = useRecordWastage();
+  const adjust = useRecordStockAdjustment();
+  const ledger = useStockLedger(line.ingredientId);
+
+  const [countQty, setCountQty] = useState('');
+  const [countUnit, setCountUnit] = useState<'kg' | 'g'>('kg');
+  const [wasteQty, setWasteQty] = useState('');
+  const [wasteUnit, setWasteUnit] = useState<'kg' | 'g'>('g');
+  const [adjQty, setAdjQty] = useState('');
+  const [adjUnit, setAdjUnit] = useState<'kg' | 'g'>('g');
+  const [adjDir, setAdjDir] = useState<'add' | 'remove'>('remove');
+  const [note, setNote] = useState('');
+
+  const countGrams = parseGrams(countQty, countUnit) ?? (countQty.trim() === '0' ? 0 : null);
+  const wasteGrams = parseGrams(wasteQty, wasteUnit);
+  const adjGrams = parseGrams(adjQty, adjUnit);
+
+  const trimmedNote = () => (note.trim() ? { note: note.trim() } : {});
+  const clear = () => {
+    setCountQty('');
+    setWasteQty('');
+    setAdjQty('');
+    setNote('');
+  };
+
+  const anyError = count.error ?? wastage.error ?? adjust.error;
+
+  return (
+    <div className="card col">
+      <div className="row" style={{ alignItems: 'baseline' }}>
+        <h3 style={{ margin: 0, flex: 1 }}>Manage {line.ingredientName}</h3>
+        <strong>{formatGrams(line.grams)} on hand</strong>
+      </div>
+      <ErrorBanner error={anyError} />
+
+      <div className="grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', gap: 12, alignItems: 'start' }}>
+        {/* Count / opening balance */}
+        <div className="col" style={{ gap: 6 }}>
+          <label style={{ marginBottom: 0 }}>Set count (opening / stock-take)</label>
+          <p className="muted" style={{ margin: 0 }}>The actual amount on hand now; the difference is recorded.</p>
+          <div className="row" style={{ gap: 6 }}>
+            <input aria-label="Counted quantity" inputMode="decimal" placeholder="Qty" value={countQty} onChange={(e) => setCountQty(e.target.value.replace(/[^\d.]/g, ''))} />
+            <select aria-label="Counted unit" value={countUnit} onChange={(e) => setCountUnit(e.target.value as 'kg' | 'g')}>
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+            </select>
+          </div>
+          <button
+            className="ghost"
+            disabled={countGrams === null || count.isPending}
+            onClick={() => countGrams !== null && count.mutate({ ingredientId: line.ingredientId, countedGrams: countGrams, ...trimmedNote() }, { onSuccess: clear })}
+          >
+            Set count
+          </button>
+        </div>
+
+        {/* Wastage */}
+        <div className="col" style={{ gap: 6 }}>
+          <label style={{ marginBottom: 0 }}>Wastage</label>
+          <p className="muted" style={{ margin: 0 }}>Spoiled, dropped or burnt — removed from stock.</p>
+          <div className="row" style={{ gap: 6 }}>
+            <input aria-label="Wastage quantity" inputMode="decimal" placeholder="Qty" value={wasteQty} onChange={(e) => setWasteQty(e.target.value.replace(/[^\d.]/g, ''))} />
+            <select aria-label="Wastage unit" value={wasteUnit} onChange={(e) => setWasteUnit(e.target.value as 'kg' | 'g')}>
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+            </select>
+          </div>
+          <button
+            className="ghost"
+            disabled={wasteGrams === null || wastage.isPending}
+            onClick={() => wasteGrams !== null && wastage.mutate({ ingredientId: line.ingredientId, grams: wasteGrams, ...trimmedNote() }, { onSuccess: clear })}
+          >
+            Record wastage
+          </button>
+        </div>
+
+        {/* Free adjustment */}
+        <div className="col" style={{ gap: 6 }}>
+          <label style={{ marginBottom: 0 }}>Adjust</label>
+          <p className="muted" style={{ margin: 0 }}>A correction that’s neither a count nor wastage.</p>
+          <div className="row" style={{ gap: 6 }}>
+            <select aria-label="Adjust direction" value={adjDir} onChange={(e) => setAdjDir(e.target.value as 'add' | 'remove')}>
+              <option value="remove">Remove</option>
+              <option value="add">Add</option>
+            </select>
+            <input aria-label="Adjust quantity" inputMode="decimal" placeholder="Qty" value={adjQty} onChange={(e) => setAdjQty(e.target.value.replace(/[^\d.]/g, ''))} />
+            <select aria-label="Adjust unit" value={adjUnit} onChange={(e) => setAdjUnit(e.target.value as 'kg' | 'g')}>
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+            </select>
+          </div>
+          <button
+            className="ghost"
+            disabled={adjGrams === null || adjust.isPending}
+            onClick={() =>
+              adjGrams !== null &&
+              adjust.mutate({ ingredientId: line.ingredientId, grams: adjDir === 'remove' ? -adjGrams : adjGrams, ...trimmedNote() }, { onSuccess: clear })
+            }
+          >
+            Apply adjustment
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="stock-note">Note (optional, applies to the next action)</label>
+        <input id="stock-note" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+      </div>
+
+      <h4 style={{ marginBottom: 4 }}>Recent movements</h4>
+      {ledger.isLoading && <Loading />}
+      <ErrorBanner error={ledger.error} />
+      {ledger.data && ledger.data.length === 0 && <p className="muted">No movements yet.</p>}
+      {ledger.data && ledger.data.length > 0 && (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>What</th>
+                <th className="num">Change</th>
+                <th>Note</th>
+                <th>By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ledger.data.map((move) => (
+                <tr key={move.id}>
+                  <td>{new Date(move.createdAt).toLocaleString()}</td>
+                  <td>{reasonLabel(move.reason)}</td>
+                  <td className="num">
+                    {move.grams > 0 ? '+' : ''}
+                    {formatGrams(move.grams)}
+                  </td>
+                  <td>{move.note ?? <span className="muted">—</span>}</td>
+                  <td>{move.createdByName ?? <span className="muted">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

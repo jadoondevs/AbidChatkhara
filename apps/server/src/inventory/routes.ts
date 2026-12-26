@@ -15,8 +15,13 @@ import {
   renameIngredient,
   setIngredientActive,
   setRecipeComponent,
+  recordStockAdjustment,
+  recordStockCount,
+  recordWastage,
+  stockAdjustmentReport,
   stockConsumptionReport,
   stockIntakeReport,
+  stockLedger,
   stockOnHand,
 } from './service.js';
 
@@ -55,6 +60,31 @@ const stockIntakeReportSchema = z.object({
 const stockConsumptionReportSchema = z.object({
   totalGrams: z.number().int(),
   byIngredient: z.array(z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int() })),
+});
+
+const manualStockResultSchema = z.object({
+  ingredientId: z.number().int(),
+  ingredientName: z.string(),
+  grams: z.number().int(),
+});
+
+const stockMovementEntrySchema = z.object({
+  id: z.number().int(),
+  grams: z.number().int(),
+  costMinor: z.number().int(),
+  reason: z.string(),
+  refType: z.string().nullable(),
+  refId: z.number().int().nullable(),
+  note: z.string().nullable(),
+  createdAt: z.string(),
+  createdByName: z.string().nullable(),
+});
+
+const stockAdjustmentReportSchema = z.object({
+  totalWastageGrams: z.number().int(),
+  byIngredient: z.array(
+    z.object({ ingredientId: z.number().int(), ingredientName: z.string(), wastageGrams: z.number().int(), adjustmentGrams: z.number().int() }),
+  ),
 });
 
 export interface InventoryPluginOptions {
@@ -179,5 +209,48 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
   app.get('/api/reports/stock-consumption', { schema: { querystring: dateFilterSchema, response: { 200: stockConsumptionReportSchema } } }, async (request, reply) => {
     requireRole(request, reply, 'manager');
     return stockConsumptionReport(db, resolveDateRange(request.query));
+  });
+
+  // ---- manual stock moves (phase 4) ----
+
+  app.post(
+    '/api/stock/count',
+    { schema: { body: z.object({ ingredientId: z.number().int(), countedGrams: z.number().int().nonnegative(), note: z.string().max(200).optional() }), response: { 200: manualStockResultSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return recordStockCount(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.post(
+    '/api/stock/wastage',
+    { schema: { body: z.object({ ingredientId: z.number().int(), grams: z.number().int().positive(), note: z.string().max(200).optional() }), response: { 200: manualStockResultSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return recordWastage(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.post(
+    '/api/stock/adjust',
+    { schema: { body: z.object({ ingredientId: z.number().int(), grams: z.number().int(), note: z.string().max(200).optional() }), response: { 200: manualStockResultSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return recordStockAdjustment(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.get(
+    '/api/stock/:ingredientId/movements',
+    { schema: { params: z.object({ ingredientId: z.coerce.number().int() }), querystring: z.object({ limit: z.coerce.number().int().optional() }), response: { 200: z.array(stockMovementEntrySchema) } } },
+    async (request, reply) => {
+      requireRole(request, reply, 'manager');
+      return stockLedger(db, request.params.ingredientId, { limit: request.query.limit });
+    },
+  );
+
+  app.get('/api/reports/stock-adjustments', { schema: { querystring: dateFilterSchema, response: { 200: stockAdjustmentReportSchema } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return stockAdjustmentReport(db, resolveDateRange(request.query));
   });
 };
