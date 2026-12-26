@@ -12,6 +12,7 @@ import type { SalariesTables } from '../../salaries/tables.js';
 import type { SettingsTables } from '../../settings/tables.js';
 import type { ShiftsTables } from '../../shifts/tables.js';
 import type { TaxTables } from '../../tax/tables.js';
+import type { UtilitiesTables } from '../../utilities/tables.js';
 import type { SyncQueueTables } from '../sync-queue/tables.js';
 
 /**
@@ -35,5 +36,6 @@ export interface Database
     DeliveryTables,
     ConsumptionTables,
     TaxTables,
+    UtilitiesTables,
     ShiftsTables,
     SettingsTables {}

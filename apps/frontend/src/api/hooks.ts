@@ -55,6 +55,9 @@ import type {
   ShiftReportListEntry,
   TaxRule,
   User,
+  UtilityBill,
+  UtilityReport,
+  UtilityType,
   VoidOrDiscountEntry,
   WaiterPayoutLine,
   Worker,
@@ -652,6 +655,72 @@ export function useSalaryReport(params: DateRange & { workerId?: number; sourceI
   return useQuery({
     queryKey: ['salary-report', params],
     queryFn: () => api.get<SalaryReport>(`/api/reports/salaries${query({ ...params })}`),
+  });
+}
+
+// ---------------------------------------------------------------------
+// Utilities (monthly utility-bill ledger) + its type list
+// ---------------------------------------------------------------------
+
+export function useUtilityTypes(includeInactive = false): UseQueryResult<UtilityType[]> {
+  return useQuery({
+    queryKey: ['utility-types', includeInactive],
+    queryFn: () => api.get<UtilityType[]>(`/api/utility-types${query({ includeInactive })}`),
+  });
+}
+
+export function useCreateUtilityType(): UseMutationResult<UtilityType, Error, { name: string }> {
+  const invalidate = useInvalidateOnSuccess(['utility-types']);
+  return useMutation({ mutationFn: ({ name }) => api.post<UtilityType>('/api/utility-types', { name }), onSuccess: invalidate });
+}
+
+export function useRenameUtilityType(): UseMutationResult<UtilityType, Error, { id: number; name: string }> {
+  const invalidate = useInvalidateOnSuccess(['utility-types']);
+  return useMutation({ mutationFn: ({ id, name }) => api.patch<UtilityType>(`/api/utility-types/${id}`, { name }), onSuccess: invalidate });
+}
+
+export function useSetUtilityTypeActive(): UseMutationResult<UtilityType, Error, { id: number; active: boolean }> {
+  const invalidate = useInvalidateOnSuccess(['utility-types']);
+  return useMutation({ mutationFn: ({ id, active }) => api.patch<UtilityType>(`/api/utility-types/${id}/active`, { active }), onSuccess: invalidate });
+}
+
+export function useDeleteUtilityType(): UseMutationResult<{ outcome: 'deleted' | 'retired' }, Error, number> {
+  const invalidate = useInvalidateOnSuccess(['utility-types']);
+  return useMutation({ mutationFn: (id) => api.del<{ outcome: 'deleted' | 'retired' }>(`/api/utility-types/${id}`), onSuccess: invalidate });
+}
+
+export interface UtilityFilter {
+  month?: string;
+  typeId?: number;
+  sourceId?: number;
+  includeVoided?: boolean;
+}
+
+export function useUtilityBills(params: UtilityFilter): UseQueryResult<UtilityBill[]> {
+  return useQuery({
+    queryKey: ['utility-bills', params],
+    queryFn: () => api.get<UtilityBill[]>(`/api/utility-bills${query({ ...params })}`),
+  });
+}
+
+export function useCreateUtilityBill(): UseMutationResult<
+  UtilityBill,
+  Error,
+  { typeId: number; amountMinor: Paisa; billingMonth: string; paidOn: string; sourceId?: number; note?: string }
+> {
+  const invalidate = useInvalidateOnSuccess(['utility-bills', 'utility-report']);
+  return useMutation({ mutationFn: (vars) => api.post<UtilityBill>('/api/utility-bills', vars), onSuccess: invalidate });
+}
+
+export function useVoidUtilityBill(): UseMutationResult<UtilityBill, Error, { id: number; reason: string }> {
+  const invalidate = useInvalidateOnSuccess(['utility-bills', 'utility-report']);
+  return useMutation({ mutationFn: ({ id, reason }) => api.post<UtilityBill>(`/api/utility-bills/${id}/void`, { reason }), onSuccess: invalidate });
+}
+
+export function useUtilityReport(params: { month?: string; typeId?: number; sourceId?: number }): UseQueryResult<UtilityReport> {
+  return useQuery({
+    queryKey: ['utility-report', params],
+    queryFn: () => api.get<UtilityReport>(`/api/reports/utilities${query({ ...params })}`),
   });
 }
 

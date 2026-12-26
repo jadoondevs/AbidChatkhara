@@ -60,7 +60,12 @@ const GROUPS: SetupGroup[] = [
       {
         to: '/config/purchase-sources',
         label: 'Paid-from sources',
-        description: 'Where a purchase’s money came from — cash drawer, or a partner who fronted it.',
+        description: 'Where a purchase’s money came from — cash drawer, or a partner who fronted it. Shared by purchases, salaries and bills.',
+      },
+      {
+        to: '/config/utility-types',
+        label: 'Bill types',
+        description: 'The kinds of utility bill you record (electricity, gas, rent…) on the monthly Utility bills ledger.',
       },
     ],
   },

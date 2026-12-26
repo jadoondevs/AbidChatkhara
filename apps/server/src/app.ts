@@ -19,6 +19,7 @@ import { reportingRoutes } from './reporting/routes.js';
 import { settingsRoutes } from './settings/routes.js';
 import { shiftsRoutes } from './shifts/routes.js';
 import { taxRoutes } from './tax/routes.js';
+import { utilitiesRoutes } from './utilities/routes.js';
 
 export interface BuildAppOptions {
   readonly db: Kysely<Database>;
@@ -73,6 +74,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(purchasesRoutes, { db: opts.db });
   await app.register(ridersRoutes, { db: opts.db });
   await app.register(salariesRoutes, { db: opts.db });
+  await app.register(utilitiesRoutes, { db: opts.db });
   await app.register(consumptionRoutes, { db: opts.db });
   await app.register(taxRoutes, { db: opts.db });
   await app.register(shiftsRoutes, { db: opts.db });

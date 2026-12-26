@@ -22,6 +22,7 @@ import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { SetupScreen } from './screens/SetupScreen.tsx';
 import { ShiftScreen } from './screens/ShiftScreen.tsx';
 import { StaffMealScreen } from './screens/StaffMealScreen.tsx';
+import { UtilityTypeConfigScreen } from './screens/UtilityTypeConfigScreen.tsx';
 import { WorkersConfigScreen } from './screens/WorkersConfigScreen.tsx';
 
 /**
@@ -221,6 +222,14 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <WorkersConfigScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/config/utility-types"
+            element={
+              <RoleGate minimum="manager">
+                <UtilityTypeConfigScreen />
               </RoleGate>
             }
           />

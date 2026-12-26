@@ -543,6 +543,53 @@ export interface SalaryReport {
   payments: SalaryPayment[];
 }
 
+/** A configurable utility kind (Electricity, Gas, Rent, …). */
+export interface UtilityType {
+  id: number;
+  name: string;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface UtilityBill {
+  id: number;
+  typeId: number;
+  typeName: string;
+  amountMinor: Paisa;
+  /** The month the bill is for, YYYY-MM. */
+  billingMonth: string;
+  /** When it was paid, YYYY-MM-DD. */
+  paidOn: string;
+  sourceId: number | null;
+  sourceName: string | null;
+  note: string | null;
+  createdBy: number;
+  createdByName: string | null;
+  createdAt: string;
+  voided: boolean;
+  voidedBy: number | null;
+  voidedByName: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+
+export interface UtilityGroupLine {
+  id: number;
+  name: string;
+  count: number;
+  totalMinor: Paisa;
+}
+
+export interface UtilityReport {
+  totalMinor: Paisa;
+  count: number;
+  byType: UtilityGroupLine[];
+  bySource: UtilityGroupLine[];
+  byMonth: UtilityGroupLine[];
+  bills: UtilityBill[];
+}
+
 export interface OwnershipShare {
   partnerId: number;
   shareBp: number;

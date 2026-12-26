@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { PurchasesScreen } from './PurchasesScreen.tsx';
 import { SalariesScreen } from './SalariesScreen.tsx';
+import { UtilitiesScreen } from './UtilitiesScreen.tsx';
 
 /**
  * The Expenses hub: the restaurant's money-out ledgers, one per tab.
@@ -11,15 +12,16 @@ import { SalariesScreen } from './SalariesScreen.tsx';
  * entries. The hub owns the heading and the tab bar; each child screen
  * renders only its own body.
  */
-type Tab = 'purchases' | 'salaries';
+type Tab = 'purchases' | 'salaries' | 'utilities';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'purchases', label: 'Purchases' },
   { key: 'salaries', label: 'Salaries' },
+  { key: 'utilities', label: 'Utility bills' },
 ];
 
 function isTab(value: string | null): value is Tab {
-  return value === 'purchases' || value === 'salaries';
+  return value === 'purchases' || value === 'salaries' || value === 'utilities';
 }
 
 export function ExpensesScreen(): JSX.Element {
@@ -51,6 +53,7 @@ export function ExpensesScreen(): JSX.Element {
 
       {tab === 'purchases' && <PurchasesScreen />}
       {tab === 'salaries' && <SalariesScreen />}
+      {tab === 'utilities' && <UtilitiesScreen />}
     </div>
   );
 }
