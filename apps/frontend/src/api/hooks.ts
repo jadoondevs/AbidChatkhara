@@ -15,6 +15,7 @@ import type {
   StockIntakeReport,
   StockConsumptionReport,
   StockAdjustmentReport,
+  StockValuation,
   StockMovementEntry,
   ManualStockResult,
   FloorBoard,
@@ -238,6 +239,7 @@ function useOrderMutation<TVars, TData>(fn: (vars: TVars) => Promise<TData>): Us
       void queryClient.invalidateQueries({ queryKey: ['order'] });
       // Paying a bill deducts recipe stock, so keep the stock views live.
       void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stock-valuation'] });
       void queryClient.invalidateQueries({ queryKey: ['stock-consumption'] });
     },
   });
@@ -336,7 +338,7 @@ export function useVoidOrder(): UseMutationResult<OrderDetail, Error, { orderId:
  * till offers it where cancelling a sale is the honest answer, and lets
  * the 403 speak for itself when the cashier is not one. */
 export function useRefundOrder(): UseMutationResult<{ refundPaymentId: number }, Error, { orderId: number; reason: string }> {
-  const invalidate = useInvalidateOnSuccess(['order', 'orders', 'board', 'order-history', 'stock', 'stock-consumption']);
+  const invalidate = useInvalidateOnSuccess(['order', 'orders', 'board', 'order-history', 'stock', 'stock-consumption', 'stock-valuation']);
   return useMutation({
     mutationFn: ({ orderId, reason }) => api.post<{ refundPaymentId: number }>(`/api/orders/${orderId}/refund`, { reason }),
     onSuccess: invalidate,
@@ -596,12 +598,12 @@ export function useCreatePurchase(): UseMutationResult<
   { sourceId?: number; note?: string; stockLines?: PurchaseStockLineInput[]; otherLines?: PurchaseOtherLineInput[] }
 > {
   // A purchase with stock lines moves stock too, so refresh the stock views.
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake']);
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake', 'stock-valuation']);
   return useMutation({ mutationFn: (vars) => api.post<Purchase>('/api/purchases', vars), onSuccess: invalidate });
 }
 
 export function useVoidPurchase(): UseMutationResult<Purchase, Error, { id: number; reason: string }> {
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake']);
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake', 'stock-valuation']);
   return useMutation({ mutationFn: ({ id, reason }) => api.post<Purchase>(`/api/purchases/${id}/void`, { reason }), onSuccess: invalidate });
 }
 
@@ -832,6 +834,10 @@ export function useStockAdjustmentReport(params: DateRange): UseQueryResult<Stoc
   });
 }
 
+export function useStockValuation(): UseQueryResult<StockValuation> {
+  return useQuery({ queryKey: ['stock-valuation'], queryFn: () => api.get<StockValuation>('/api/stock/valuation') });
+}
+
 export function useStockLedger(ingredientId: number | null): UseQueryResult<StockMovementEntry[]> {
   return useQuery({
     queryKey: ['stock-ledger', ingredientId],
@@ -842,7 +848,7 @@ export function useStockLedger(ingredientId: number | null): UseQueryResult<Stoc
 
 /** Every manual move refreshes the on-hand, the ledger and the reports. */
 function useStockMoveInvalidate() {
-  return useInvalidateOnSuccess(['stock', 'stock-ledger', 'stock-adjustments', 'stock-intake', 'stock-consumption']);
+  return useInvalidateOnSuccess(['stock', 'stock-ledger', 'stock-adjustments', 'stock-intake', 'stock-consumption', 'stock-valuation']);
 }
 
 export function useRecordStockCount(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; countedGrams: number; note?: string }> {

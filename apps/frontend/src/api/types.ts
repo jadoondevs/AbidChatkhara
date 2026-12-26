@@ -571,6 +571,20 @@ export interface StockAdjustmentReport {
   byIngredient: StockAdjustmentLine[];
 }
 
+export interface StockValuationLine {
+  ingredientId: number;
+  ingredientName: string;
+  grams: number;
+  avgCostPerKgMinor: Paisa;
+  valueMinor: Paisa;
+}
+
+/** What the stock on hand is worth, at weighted-average purchase cost. */
+export interface StockValuation {
+  totalMinor: Paisa;
+  byIngredient: StockValuationLine[];
+}
+
 export interface PurchaseGroupLine {
   id: number;
   name: string;

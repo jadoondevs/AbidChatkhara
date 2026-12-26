@@ -1,4 +1,4 @@
-import { sum, type Paisa } from '@pos/shared';
+import { divideBy, mulQty, sum, type Paisa } from '@pos/shared';
 import type { Kysely, Transaction } from 'kysely';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
@@ -905,4 +905,71 @@ export async function stockAdjustmentReport(
     .sort((a, b) => b.wastageGrams - a.wastageGrams || a.ingredientName.localeCompare(b.ingredientName));
 
   return { totalWastageGrams: byIngredient.reduce((acc, l) => acc + l.wastageGrams, 0), byIngredient };
+}
+
+// ---------------------------------------------------------------------
+// Stock valuation (phase 5): what the stock on hand is worth
+// ---------------------------------------------------------------------
+
+/**
+ * One ingredient's valuation: grams on hand, the weighted-average cost of a
+ * kilogram (from what was actually paid on purchases, net of voids), and
+ * the value of the stock on hand at that rate.
+ */
+export interface StockValuationLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly grams: number;
+  /** Weighted-average cost of 1 kg, in paisa; 0 when nothing was purchased. */
+  readonly avgCostPerKgMinor: Paisa;
+  /** Value of the on-hand grams at that average, in paisa (display only). */
+  readonly valueMinor: Paisa;
+}
+
+export interface StockValuation {
+  readonly totalMinor: Paisa;
+  readonly byIngredient: StockValuationLine[];
+}
+
+/**
+ * Value the stock on hand at weighted-average purchase cost. For each
+ * ingredient the average is the net purchase cost over the net grams
+ * purchased (reasons 'purchase' and 'purchase_void', so a voided intake
+ * removes both). The value is that rate applied to the current on-hand
+ * grams — display only, so paisa lost to rounding are expected.
+ *
+ * Stock with no purchase history (an opening count, say) has no cost basis
+ * and is valued at zero; negative on-hand likewise contributes zero, since
+ * there is nothing on the shelf to value.
+ */
+export async function stockValuation(db: Kysely<Database>): Promise<StockValuation> {
+  // On-hand grams per ingredient (every movement).
+  const onHandRows = await db
+    .selectFrom('ingredient')
+    .leftJoin('stock_movement', 'stock_movement.ingredient_id', 'ingredient.id')
+    .select((eb) => ['ingredient.id as id', 'ingredient.name as name', 'ingredient.active as active', eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams')])
+    .groupBy(['ingredient.id', 'ingredient.name', 'ingredient.active'])
+    .orderBy('ingredient.sort_order', 'asc')
+    .orderBy('ingredient.name', 'asc')
+    .execute();
+
+  // Net purchased grams and cost per ingredient — the cost basis.
+  const purchaseRows = await db
+    .selectFrom('stock_movement')
+    .select((eb) => ['ingredient_id as id', eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams'), eb.fn.coalesce(eb.fn.sum('cost_minor'), eb.lit(0)).as('cost')])
+    .where('reason', 'in', ['purchase', 'purchase_void'])
+    .groupBy('ingredient_id')
+    .execute();
+  const basis = new Map<number, { grams: number; cost: Paisa }>();
+  for (const row of purchaseRows) basis.set(row.id, { grams: Number(row.grams), cost: Number(row.cost) as Paisa });
+
+  const byIngredient: StockValuationLine[] = onHandRows.map((row) => {
+    const b = basis.get(row.id);
+    const grams = Number(row.grams);
+    const avgCostPerKgMinor = b && b.grams > 0 ? divideBy(mulQty(b.cost, 1000), b.grams) : (0 as Paisa);
+    const valueMinor = b && b.grams > 0 && grams > 0 ? divideBy(mulQty(b.cost, grams), b.grams) : (0 as Paisa);
+    return { ingredientId: row.id, ingredientName: row.name, grams, avgCostPerKgMinor, valueMinor };
+  });
+
+  return { totalMinor: sum(byIngredient.map((l) => l.valueMinor)), byIngredient };
 }

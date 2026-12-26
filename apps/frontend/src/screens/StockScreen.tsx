@@ -1,3 +1,4 @@
+import { format } from '@pos/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -9,6 +10,7 @@ import {
   useStockIntakeReport,
   useStockLedger,
   useStockOnHand,
+  useStockValuation,
   type DateRange,
 } from '../api/hooks.js';
 import type { StockOnHandLine } from '../api/types.js';
@@ -66,6 +68,8 @@ function reasonLabel(reason: string): string {
  */
 export function StockScreen(): JSX.Element {
   const onHand = useStockOnHand();
+  const valuation = useStockValuation();
+  const valueByIngredient = new Map((valuation.data?.byIngredient ?? []).map((l) => [l.ingredientId, l]));
   const [manageId, setManageId] = useState<number | null>(null);
 
   const [from, setFrom] = useState(firstOfMonth());
@@ -105,34 +109,47 @@ export function StockScreen(): JSX.Element {
                 <tr>
                   <th>Ingredient</th>
                   <th className="num">On hand</th>
+                  <th className="num">Value</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {onHand.data.map((line) => (
-                  <tr key={line.ingredientId}>
-                    <td>
-                      {line.ingredientName}
-                      {!line.active && <span className="pill" style={{ marginLeft: 8 }}>Retired</span>}
-                    </td>
-                    <td className="num">
-                      {line.grams < 0 ? (
-                        <span className="pill warn" title="Negative stock — a warning only, nothing is blocked">
-                          {formatGrams(line.grams)}
-                        </span>
-                      ) : (
-                        formatGrams(line.grams)
-                      )}
-                    </td>
-                    <td className="num">
-                      <button className="ghost" onClick={() => setManageId(manageId === line.ingredientId ? null : line.ingredientId)}>
-                        {manageId === line.ingredientId ? 'Close' : 'Manage'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {onHand.data.map((line) => {
+                  const value = valueByIngredient.get(line.ingredientId);
+                  return (
+                    <tr key={line.ingredientId}>
+                      <td>
+                        {line.ingredientName}
+                        {!line.active && <span className="pill" style={{ marginLeft: 8 }}>Retired</span>}
+                      </td>
+                      <td className="num">
+                        {line.grams < 0 ? (
+                          <span className="pill warn" title="Negative stock — a warning only, nothing is blocked">
+                            {formatGrams(line.grams)}
+                          </span>
+                        ) : (
+                          formatGrams(line.grams)
+                        )}
+                      </td>
+                      <td className="num" title={value && value.avgCostPerKgMinor > 0 ? `avg cost ${format(value.avgCostPerKgMinor)} /kg` : 'No purchase cost on record'}>
+                        {value && value.valueMinor > 0 ? <Money minor={value.valueMinor} /> : <span className="muted">—</span>}
+                      </td>
+                      <td className="num">
+                        <button className="ghost" onClick={() => setManageId(manageId === line.ingredientId ? null : line.ingredientId)}>
+                          {manageId === line.ingredientId ? 'Close' : 'Manage'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          )}
+          {valuation.data && valuation.data.totalMinor > 0 && (
+            <div className="total-line grand">
+              <span>Stock value (at avg cost)</span>
+              <Money minor={valuation.data.totalMinor} />
+            </div>
           )}
         </div>
 

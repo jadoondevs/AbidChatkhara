@@ -11,6 +11,7 @@ import {
   recordWastage,
   stockAdjustmentReport,
   stockLedger,
+  stockValuation,
 } from './service.js';
 
 /**
@@ -90,5 +91,34 @@ describe('manual stock moves', () => {
     const line = report.byIngredient.find((l) => l.ingredientId === chicken.id)!;
     expect(line.wastageGrams).toBe(300);
     expect(line.adjustmentGrams).toBe(2150); // 2000 count + 150 adjustment
+  });
+
+  it('values on-hand stock at weighted-average purchase cost', async () => {
+    const { actor, chicken } = await setup();
+    // Two buys at different rates: 2kg @ Rs 600 (300/kg) and 2kg @ Rs 800
+    // (400/kg) → 4kg cost Rs 1400 → avg Rs 350/kg.
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(600_00) }] }, actor);
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(800_00) }] }, actor);
+    // Use 1kg (recipe/consumption would do this; here a wastage is enough).
+    await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 1000 }, actor);
+
+    const valuation = await stockValuation(ctx.db);
+    const line = valuation.byIngredient.find((l) => l.ingredientId === chicken.id)!;
+    expect(line.grams).toBe(3000);
+    expect(line.avgCostPerKgMinor).toBe(350_00);
+    expect(line.valueMinor).toBe(1050_00); // 3kg × 350/kg
+    expect(valuation.totalMinor).toBe(1050_00);
+  });
+
+  it('values stock with no purchase basis, or negative on-hand, at zero', async () => {
+    const { actor, chicken } = await setup();
+    // An opening count has no cost basis.
+    await recordStockCount(ctx.db, { ingredientId: chicken.id, countedGrams: 5000 }, actor);
+    const valuation = await stockValuation(ctx.db);
+    const line = valuation.byIngredient.find((l) => l.ingredientId === chicken.id)!;
+    expect(line.grams).toBe(5000);
+    expect(line.avgCostPerKgMinor).toBe(0);
+    expect(line.valueMinor).toBe(0);
+    expect(valuation.totalMinor).toBe(0);
   });
 });
