@@ -68,13 +68,11 @@ export function SettingsScreen(): JSX.Element {
       </div>
 
       {/* The rest of the configuration lives on screens of its own,
-          because a manager needs it and this screen is admin-only. An
-          admin who came here looking for it should not have to guess
-          that. */}
+          because a manager needs it and this screen is admin-only. They
+          are all gathered under the Setup hub, which is where an admin
+          arrives here from. */}
       <p className="muted elsewhere-note">
-        Also configurable: <Link to="/config/menu">menu and prices</Link>, <Link to="/config/partners">partners and ownership</Link>,{' '}
-        <Link to="/config/people">people for staff meals</Link>, <Link to="/config/purchase-categories">purchase categories</Link>, and{' '}
-        <Link to="/config/purchase-sources">purchase paid-from sources</Link>.
+        Looking for menu, partners, people, riders or purchase settings? They’re all on the <Link to="/setup">Setup</Link> page.
       </p>
 
       {tab === 'restaurant' && <RestaurantPanel />}

@@ -19,6 +19,7 @@ import { PurchasesScreen } from './screens/PurchasesScreen.tsx';
 import { RidersConfigScreen } from './screens/RidersConfigScreen.tsx';
 import { ReportsScreen } from './screens/ReportsScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { SetupScreen } from './screens/SetupScreen.tsx';
 import { ShiftScreen } from './screens/ShiftScreen.tsx';
 import { StaffMealScreen } from './screens/StaffMealScreen.tsx';
 
@@ -60,16 +61,16 @@ const OPERATIONS = [
   { to: '/shift', label: 'Shift', end: false },
 ] as const;
 
+// Back-office screens. The many configuration screens (menu, partners,
+// people, riders, purchase categories, paid-from sources, admin
+// settings) no longer each take a slot here — they live behind the one
+// Setup hub, so this row stays short as the POS grows.
 const MANAGEMENT = [
-  { to: '/reports', label: 'Reports', minimum: 'manager' },
   // Recording purchases is a cashier+ task; it sits with the back-office
   // group rather than the live floor.
   { to: '/purchases', label: 'Purchases', minimum: 'cashier' },
-  { to: '/config/menu', label: 'Menu', minimum: 'manager' },
-  { to: '/config/partners', label: 'Partners', minimum: 'manager' },
-  { to: '/config/people', label: 'People', minimum: 'manager' },
-  { to: '/config/riders', label: 'Riders', minimum: 'manager' },
-  { to: '/settings', label: 'Settings', minimum: 'admin' },
+  { to: '/reports', label: 'Reports', minimum: 'manager' },
+  { to: '/setup', label: 'Setup', minimum: 'manager' },
 ] as const;
 
 export function App(): JSX.Element {
@@ -216,6 +217,14 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <RidersConfigScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/setup"
+            element={
+              <RoleGate minimum="manager">
+                <SetupScreen />
               </RoleGate>
             }
           />

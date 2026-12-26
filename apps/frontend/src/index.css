@@ -2210,6 +2210,31 @@ button.link-button:hover {
   color: var(--accent-press);
 }
 
+/* The Setup hub: cards that are themselves links to each configuration
+   screen. A card, not a bare link, because each one carries a title and
+   a line of explanation and is a target in its own right. */
+.setup-group {
+  gap: 10px;
+}
+
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.setup-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover, var(--surface));
+}
+
+.setup-card strong {
+  color: var(--text, inherit);
+}
+
 /* The bill, as a dialog over the order screen. Wider than a question
    dialog because it carries the whole bill, and scrolling rather than
    dropping anything is the point. */
