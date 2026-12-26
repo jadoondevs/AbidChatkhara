@@ -26,7 +26,7 @@ import type SqliteDatabase from 'better-sqlite3';
  *
  * Everything NOT in this list — category, item, item_price, modifier and
  * its groups/links/overrides, item availability and ownership, partner,
- * purchase_category, user, person, app_setting, payment_method,
+ * purchase_category, worker, user, person, app_setting, payment_method,
  * payment_account, tax_rule — is configuration, and is kept.
  */
 const TRANSACTIONAL_TABLES = [
@@ -36,6 +36,7 @@ const TRANSACTIONAL_TABLES = [
   'delivery_charge_entry',
   'consumption_record',
   'purchase',
+  'salary_payment',
   'order_line_modifier',
   'order_line',
   'order',

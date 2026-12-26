@@ -94,13 +94,8 @@ export function PurchasesScreen(): JSX.Element {
 
   return (
     <div className="col">
-      <div className="row">
-        <div style={{ flex: 1 }}>
-          <p className="page-kicker">Daily purchases</p>
-          <h1 style={{ margin: 0 }}>Purchases</h1>
-        </div>
-      </div>
-
+      {/* No page title here — the Expenses hub that hosts this screen
+          provides the heading and the tab bar. */}
       <p className="muted" style={{ marginTop: 0 }}>
         {openShift.data ? (
           <>

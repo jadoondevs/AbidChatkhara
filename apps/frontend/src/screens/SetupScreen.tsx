@@ -74,6 +74,11 @@ const GROUPS: SetupGroup[] = [
         description: 'Staff and owners whose meals are rung up and tracked.',
       },
       {
+        to: '/config/workers',
+        label: 'Workers (salaries)',
+        description: 'The staff paid a daily wage, and their daily rates — used by the Salaries ledger.',
+      },
+      {
         to: '/config/riders',
         label: 'Riders',
         description: 'The delivery riders orders can be assigned to.',

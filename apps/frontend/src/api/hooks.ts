@@ -46,6 +46,8 @@ import type {
   MealPolicy,
   RecordPaymentResult,
   Rider,
+  SalaryPayment,
+  SalaryReport,
   SettleConsumptionResult,
   SettlementType,
   Shift,
@@ -55,6 +57,7 @@ import type {
   User,
   VoidOrDiscountEntry,
   WaiterPayoutLine,
+  Worker,
   ZReport,
 } from './types.js';
 
@@ -579,6 +582,76 @@ export function usePurchaseReport(params: DateRange & { partnerId?: number; cate
   return useQuery({
     queryKey: ['purchase-report', params],
     queryFn: () => api.get<PurchaseReport>(`/api/reports/purchases${query({ ...params })}`),
+  });
+}
+
+// ---------------------------------------------------------------------
+// Salaries (daily staff-wage ledger) + its worker list
+// ---------------------------------------------------------------------
+
+export function useWorkers(includeInactive = false): UseQueryResult<Worker[]> {
+  return useQuery({
+    queryKey: ['workers', includeInactive],
+    queryFn: () => api.get<Worker[]>(`/api/workers${query({ includeInactive })}`),
+  });
+}
+
+export function useCreateWorker(): UseMutationResult<Worker, Error, { name: string; dailyRateMinor?: Paisa }> {
+  const invalidate = useInvalidateOnSuccess(['workers']);
+  return useMutation({ mutationFn: (vars) => api.post<Worker>('/api/workers', vars), onSuccess: invalidate });
+}
+
+export function useRenameWorker(): UseMutationResult<Worker, Error, { id: number; name: string }> {
+  const invalidate = useInvalidateOnSuccess(['workers']);
+  return useMutation({ mutationFn: ({ id, name }) => api.patch<Worker>(`/api/workers/${id}`, { name }), onSuccess: invalidate });
+}
+
+export function useSetWorkerRate(): UseMutationResult<Worker, Error, { id: number; dailyRateMinor: Paisa }> {
+  const invalidate = useInvalidateOnSuccess(['workers']);
+  return useMutation({ mutationFn: ({ id, dailyRateMinor }) => api.patch<Worker>(`/api/workers/${id}/rate`, { dailyRateMinor }), onSuccess: invalidate });
+}
+
+export function useSetWorkerActive(): UseMutationResult<Worker, Error, { id: number; active: boolean }> {
+  const invalidate = useInvalidateOnSuccess(['workers']);
+  return useMutation({ mutationFn: ({ id, active }) => api.patch<Worker>(`/api/workers/${id}/active`, { active }), onSuccess: invalidate });
+}
+
+export function useDeleteWorker(): UseMutationResult<{ outcome: 'deleted' | 'retired' }, Error, number> {
+  const invalidate = useInvalidateOnSuccess(['workers']);
+  return useMutation({ mutationFn: (id) => api.del<{ outcome: 'deleted' | 'retired' }>(`/api/workers/${id}`), onSuccess: invalidate });
+}
+
+export interface SalaryFilter {
+  date?: string;
+  from?: string;
+  to?: string;
+  shiftId?: number;
+  workerId?: number;
+  sourceId?: number;
+  includeVoided?: boolean;
+}
+
+export function useSalaries(params: SalaryFilter): UseQueryResult<SalaryPayment[]> {
+  return useQuery({
+    queryKey: ['salaries', params],
+    queryFn: () => api.get<SalaryPayment[]>(`/api/salaries${query({ ...params })}`),
+  });
+}
+
+export function useCreateSalaryPayment(): UseMutationResult<SalaryPayment, Error, { workerId: number; amountMinor: Paisa; sourceId?: number; note?: string }> {
+  const invalidate = useInvalidateOnSuccess(['salaries', 'salary-report']);
+  return useMutation({ mutationFn: (vars) => api.post<SalaryPayment>('/api/salaries', vars), onSuccess: invalidate });
+}
+
+export function useVoidSalaryPayment(): UseMutationResult<SalaryPayment, Error, { id: number; reason: string }> {
+  const invalidate = useInvalidateOnSuccess(['salaries', 'salary-report']);
+  return useMutation({ mutationFn: ({ id, reason }) => api.post<SalaryPayment>(`/api/salaries/${id}/void`, { reason }), onSuccess: invalidate });
+}
+
+export function useSalaryReport(params: DateRange & { workerId?: number; sourceId?: number }): UseQueryResult<SalaryReport> {
+  return useQuery({
+    queryKey: ['salary-report', params],
+    queryFn: () => api.get<SalaryReport>(`/api/reports/salaries${query({ ...params })}`),
   });
 }
 

@@ -498,6 +498,51 @@ export interface PurchaseReport {
   purchases: Purchase[];
 }
 
+/** A worker paid a daily wage. Separate from User (sign-in) and Person
+ * (staff meals). `dailyRateMinor` pre-fills the salary form. */
+export interface Worker {
+  id: number;
+  name: string;
+  dailyRateMinor: Paisa;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface SalaryPayment {
+  id: number;
+  shiftId: number | null;
+  workerId: number;
+  workerName: string;
+  amountMinor: Paisa;
+  sourceId: number | null;
+  sourceName: string | null;
+  note: string | null;
+  createdBy: number;
+  createdByName: string | null;
+  createdAt: string;
+  voided: boolean;
+  voidedBy: number | null;
+  voidedByName: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+
+export interface SalaryGroupLine {
+  id: number;
+  name: string;
+  count: number;
+  totalMinor: Paisa;
+}
+
+export interface SalaryReport {
+  totalMinor: Paisa;
+  count: number;
+  byWorker: SalaryGroupLine[];
+  bySource: SalaryGroupLine[];
+  payments: SalaryPayment[];
+}
+
 export interface OwnershipShare {
   partnerId: number;
   shareBp: number;

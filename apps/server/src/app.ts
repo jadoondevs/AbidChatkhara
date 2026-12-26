@@ -12,6 +12,7 @@ import { orderingRoutes } from './ordering/routes.js';
 import { partnersRoutes } from './partners/routes.js';
 import { purchasesRoutes } from './purchases/routes.js';
 import { ridersRoutes } from './riders/routes.js';
+import { salariesRoutes } from './salaries/routes.js';
 import type { Database } from './platform/db/types.js';
 import type { PrinterTarget } from './platform/printing/client.js';
 import { reportingRoutes } from './reporting/routes.js';
@@ -71,6 +72,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(partnersRoutes, { db: opts.db });
   await app.register(purchasesRoutes, { db: opts.db });
   await app.register(ridersRoutes, { db: opts.db });
+  await app.register(salariesRoutes, { db: opts.db });
   await app.register(consumptionRoutes, { db: opts.db });
   await app.register(taxRoutes, { db: opts.db });
   await app.register(shiftsRoutes, { db: opts.db });

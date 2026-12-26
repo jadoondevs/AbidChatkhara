@@ -8,6 +8,7 @@ import type { OrderingTables } from '../../ordering/tables.js';
 import type { PartnersTables } from '../../partners/tables.js';
 import type { PurchasesTables } from '../../purchases/tables.js';
 import type { RidersTables } from '../../riders/tables.js';
+import type { SalariesTables } from '../../salaries/tables.js';
 import type { SettingsTables } from '../../settings/tables.js';
 import type { ShiftsTables } from '../../shifts/tables.js';
 import type { TaxTables } from '../../tax/tables.js';
@@ -28,6 +29,7 @@ export interface Database
     PartnersTables,
     PurchasesTables,
     RidersTables,
+    SalariesTables,
     BillingTables,
     GratuityTables,
     DeliveryTables,
