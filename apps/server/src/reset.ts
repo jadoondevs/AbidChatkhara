@@ -35,6 +35,7 @@ const TRANSACTIONAL_TABLES = [
   'service_charge_entry',
   'delivery_charge_entry',
   'consumption_record',
+  'purchase_other_line',
   'purchase',
   'salary_payment',
   'utility_bill',

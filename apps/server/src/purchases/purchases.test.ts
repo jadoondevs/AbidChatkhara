@@ -1,6 +1,7 @@
 import { paisa } from '@pos/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createUser } from '../identity/service.js';
+import { createIngredient, stockOnHand } from '../inventory/service.js';
 import { createPartner } from '../partners/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
 import { openShift } from '../shifts/service.js';
@@ -240,6 +241,57 @@ describe('purchases', () => {
 
       const report = await purchaseReport(ctx.db, {});
       expect(report.drawerTotalMinor).toBe(1000_00);
+    });
+  });
+
+  describe('ingredient-first purchases (no partner/category)', () => {
+    it('totals from ingredient + other lines, raises stock, no partner/category', async () => {
+      const { actor } = await setup();
+      const chicken = await createIngredient(ctx.db, { name: 'Chicken' }, actor);
+
+      const purchase = await createPurchase(
+        ctx.db,
+        {
+          stockLines: [{ ingredientId: chicken.id, grams: 5000, costMinor: paisa(1500_00) }],
+          otherLines: [{ description: 'Gas cylinder', amountMinor: paisa(300_00) }],
+        },
+        actor,
+      );
+
+      // Total is the lines added up; no partner or category recorded.
+      expect(purchase.amountMinor).toBe(1800_00);
+      expect(purchase.partnerId).toBeNull();
+      expect(purchase.categoryId).toBeNull();
+      expect(purchase.stockLines).toHaveLength(1);
+      expect(purchase.stockLines[0]!.grams).toBe(5000);
+      expect(purchase.otherLines).toHaveLength(1);
+      expect(purchase.otherLines[0]!.description).toBe('Gas cylinder');
+      expect(purchase.otherLines[0]!.amountMinor).toBe(300_00);
+
+      // The ingredient line raised stock; the other line did not.
+      const onHand = await stockOnHand(ctx.db);
+      expect(onHand.find((l) => l.ingredientId === chicken.id)?.grams).toBe(5000);
+
+      // Report tolerates the null partner/category (groups under "—").
+      const report = await purchaseReport(ctx.db, {});
+      expect(report.totalMinor).toBe(1800_00);
+      expect(report.byPartner.map((g) => g.name)).toEqual(['—']);
+      expect(report.byCategory.map((g) => g.name)).toEqual(['—']);
+    });
+
+    it('rejects a purchase with no lines and no amount', async () => {
+      const { actor } = await setup();
+      await expect(createPurchase(ctx.db, {}, actor)).rejects.toThrow(/at least one line/);
+    });
+
+    it('voiding returns the stock the ingredient lines brought in', async () => {
+      const { actor } = await setup();
+      const chicken = await createIngredient(ctx.db, { name: 'Chicken' }, actor);
+      const purchase = await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(600_00) }] }, actor);
+      expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.grams).toBe(2000);
+
+      await voidPurchase(ctx.db, purchase.id, { reason: 'wrong entry' }, actor);
+      expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.grams).toBe(0);
     });
   });
 });

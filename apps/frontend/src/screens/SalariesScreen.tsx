@@ -3,14 +3,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useCreateSalaryPayment, useOpenShift, usePurchaseSources, useSalaryReport, useVoidSalaryPayment, useWorkers } from '../api/hooks.js';
 import type { SalaryPayment, SalaryReport } from '../api/types.js';
+import { useScope } from '../components/ScopePicker.tsx';
 import { ErrorBanner, Loading, Money, MoneyInput } from '../components/ui.tsx';
-
-/** Local calendar day as YYYY-MM-DD — the day the restaurant is having,
- * never the UTC day. */
-function localDay(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
 
 /**
  * The daily staff-wage ledger — who was paid, how much, and where the
@@ -48,9 +42,8 @@ export function SalariesScreen(): JSX.Element {
     if (!amountTouched && chosenWorker) setAmountMinor(chosenWorker.dailyRateMinor);
   }, [chosenWorker, amountTouched]);
 
-  const today = localDay(new Date());
-  const scope = openShift.data ? { shiftId: openShift.data.id } : { date: today };
-  const report = useSalaryReport(scope);
+  const scope = useScope(openShift.data?.id ?? null);
+  const report = useSalaryReport(scope.range);
 
   const canCreate = workerId !== '' && amountMinor > 0 && amountValid;
 
@@ -92,6 +85,8 @@ export function SalariesScreen(): JSX.Element {
       </p>
 
       <ErrorBanner error={create.error} />
+
+      {scope.element}
 
       <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', alignItems: 'start' }}>
         {/* Entry form */}
@@ -162,7 +157,7 @@ export function SalariesScreen(): JSX.Element {
 
         {/* Running totals for the scope shown */}
         <div className="card col">
-          <h3 style={{ margin: 0 }}>{openShift.data ? `This shift (#${openShift.data.id})` : 'Today'}</h3>
+          <h3 style={{ margin: 0 }}>{scope.label}</h3>
           {report.isLoading && <Loading />}
           <ErrorBanner error={report.error} />
           {report.data && (
@@ -184,11 +179,11 @@ export function SalariesScreen(): JSX.Element {
       {/* The individual rows */}
       {report.data && report.data.payments.length === 0 && (
         <div className="card">
-          <h3 style={{ margin: 0 }}>Wages {openShift.data ? 'this shift' : 'today'}</h3>
+          <h3 style={{ margin: 0 }}>Wages — {scope.label}</h3>
           <p className="muted">No wages recorded yet.</p>
         </div>
       )}
-      {report.data && report.data.payments.length > 0 && <SalaryList report={report.data} openShift={openShift.data !== null && openShift.data !== undefined} />}
+      {report.data && report.data.payments.length > 0 && <SalaryList report={report.data} scopeLabel={scope.label} />}
     </div>
   );
 }
@@ -251,10 +246,10 @@ function SalaryTotals({ report }: { report: SalaryReport }): JSX.Element {
   );
 }
 
-function SalaryList({ report, openShift }: { report: SalaryReport; openShift: boolean }): JSX.Element {
+function SalaryList({ report, scopeLabel }: { report: SalaryReport; scopeLabel: string }): JSX.Element {
   return (
     <div className="col">
-      <h3 style={{ margin: 0 }}>Wages {openShift ? 'this shift' : 'today'}</h3>
+      <h3 style={{ margin: 0 }}>Wages — {scopeLabel}</h3>
       <div className="table-scroll">
         <table>
           <thead>

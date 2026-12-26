@@ -1,30 +1,23 @@
-import { paisa, sub, type Paisa } from '@pos/shared';
+import { paisa, sub, sum, type Paisa } from '@pos/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   useCreatePurchase,
   useIngredients,
   useOpenShift,
-  usePartners,
-  usePurchaseCategories,
   usePurchaseReport,
   usePurchaseSources,
   useVoidPurchase,
   useZReport,
+  type PurchaseOtherLineInput,
   type PurchaseStockLineInput,
 } from '../api/hooks.js';
 import type { Purchase, PurchaseReport } from '../api/types.js';
-import { PurchaseBySource, PurchaseTotals } from '../components/PurchaseSummary.tsx';
+import { PurchaseBySource } from '../components/PurchaseSummary.tsx';
+import { useScope } from '../components/ScopePicker.tsx';
 import { ErrorBanner, Loading, Money, MoneyInput } from '../components/ui.tsx';
 
-/** Local calendar day as YYYY-MM-DD — the day the restaurant is having,
- * never the UTC day. */
-function localDay(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/** One draft stock line in the purchase form, before it is submitted. */
+/** One draft ingredient line in the purchase form, before it is submitted. */
 interface DraftStockLine {
   key: number;
   ingredientId: number | '';
@@ -32,6 +25,14 @@ interface DraftStockLine {
   unit: 'kg' | 'g';
   costMinor: Paisa;
   costValid: boolean;
+}
+
+/** One draft non-stock ("other") line in the purchase form. */
+interface DraftOtherLine {
+  key: number;
+  description: string;
+  amountMinor: Paisa;
+  amountValid: boolean;
 }
 
 /** Grams for a draft line, or null when the quantity isn't a positive
@@ -52,36 +53,39 @@ export function formatGrams(grams: number): string {
 }
 
 /**
- * The daily purchase ledger — what the restaurant bought today, for how
- * much, for which partner, under which category, and paid from where. A
- * pure record: nothing here is subtracted from sales or the cash drawer.
+ * The purchase ledger — what the restaurant bought, for how much, and paid
+ * from where. Ingredient-first: each purchase is a set of ingredient lines
+ * (ingredient + quantity + price, which raise inventory stock) and/or
+ * "other" lines (a named non-stock spend — gas, packaging, repairs — money
+ * only). The amount is the lines added up. No partner or category is asked
+ * for.
  *
- * It records against the open shift when there is one (so a shift's
- * purchases are correct across midnight, like its orders); with no shift
- * open it still records, filed under today's date.
+ * A pure record: nothing here is subtracted from sales or the cash drawer.
+ * New purchases record against the open shift when there is one (so a
+ * shift's purchases are correct across midnight, like its orders); with no
+ * shift open they still record, filed under today's date. The list below is
+ * scoped by the shift/date picker, exactly like Reports.
  */
 export function PurchasesScreen(): JSX.Element {
   const openShift = useOpenShift();
-  const partners = usePartners();
-  const categories = usePurchaseCategories();
   const sources = usePurchaseSources();
+  const ingredients = useIngredients();
 
   const create = useCreatePurchase();
 
-  const [partnerId, setPartnerId] = useState<number | ''>('');
-  const [categoryId, setCategoryId] = useState<number | ''>('');
   const [sourceId, setSourceId] = useState<number | ''>('');
-  const [description, setDescription] = useState('');
-  const [amountMinor, setAmountMinor] = useState<Paisa>(paisa(0));
-  const [amountValid, setAmountValid] = useState(true);
   const [note, setNote] = useState('');
 
-  const ingredients = useIngredients();
-  const [stockLines, setStockLines] = useState<DraftStockLine[]>([]);
   const nextKey = useRef(1);
+  const [stockLines, setStockLines] = useState<DraftStockLine[]>([]);
   const addStockLine = () => setStockLines((lines) => [...lines, { key: nextKey.current++, ingredientId: '', qty: '', unit: 'kg', costMinor: paisa(0), costValid: true }]);
   const updateStockLine = (key: number, patch: Partial<DraftStockLine>) => setStockLines((lines) => lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const removeStockLine = (key: number) => setStockLines((lines) => lines.filter((l) => l.key !== key));
+
+  const [otherLines, setOtherLines] = useState<DraftOtherLine[]>([]);
+  const addOtherLine = () => setOtherLines((lines) => [...lines, { key: nextKey.current++, description: '', amountMinor: paisa(0), amountValid: true }]);
+  const updateOtherLine = (key: number, patch: Partial<DraftOtherLine>) => setOtherLines((lines) => lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const removeOtherLine = (key: number) => setOtherLines((lines) => lines.filter((l) => l.key !== key));
 
   // Pre-select the first "paid from" source (the owner puts Cash drawer
   // first). Only fills an empty field, so it never fights a deliberate pick.
@@ -89,56 +93,63 @@ export function PurchasesScreen(): JSX.Element {
     if (sourceId === '' && (sources.data?.length ?? 0) > 0) setSourceId(sources.data![0]!.id);
   }, [sources.data, sourceId]);
 
-  // The ledger shown below is this shift's if one is open, else today's —
-  // the same records the shift report and the Reports → Purchases tab show.
-  const today = localDay(new Date());
-  const scope = openShift.data ? { shiftId: openShift.data.id } : { date: today };
-  const report = usePurchaseReport(scope);
+  // The ledger shown below is scoped by the shift/date picker — defaulting
+  // to the open shift, exactly like the Reports section.
+  const scope = useScope(openShift.data?.id ?? null);
+  const report = usePurchaseReport(scope.range);
   // Only an open shift has an expected-cash figure to subtract drawer
-  // purchases from; with no shift open there's no "remaining in drawer".
-  const zReport = useZReport(openShift.data?.id ?? null);
+  // purchases from, so the drawer block shows only when the open shift is
+  // the scope in view.
+  const viewingOpenShift = openShift.data !== null && openShift.data !== undefined && scope.shiftId === openShift.data.id;
+  const zReport = useZReport(viewingOpenShift ? openShift.data!.id : null);
 
-  // A stock line counts once it names an ingredient; a started line must be
-  // valid (good quantity, valid cost) and each ingredient may appear once.
-  const startedLines = stockLines.filter((l) => l.ingredientId !== '');
-  const builtStockLines: PurchaseStockLineInput[] = startedLines
+  // An ingredient line counts once it names an ingredient; a started line
+  // must be valid (good quantity, valid cost) and each ingredient once.
+  const startedStock = stockLines.filter((l) => l.ingredientId !== '');
+  const builtStockLines: PurchaseStockLineInput[] = startedStock
     .map((l) => ({ ingredientId: Number(l.ingredientId), grams: draftGrams(l), costMinor: l.costMinor, costValid: l.costValid }))
-    .filter((l): l is { ingredientId: number; grams: number; costMinor: Paisa; costValid: boolean } => l.grams !== null && l.costValid)
+    .filter((l): l is { ingredientId: number; grams: number; costMinor: Paisa; costValid: boolean } => l.grams !== null && l.costValid && l.costMinor > 0)
     .map(({ ingredientId, grams, costMinor }) => ({ ingredientId, grams, costMinor }));
   const duplicateIngredient = new Set(builtStockLines.map((l) => l.ingredientId)).size !== builtStockLines.length;
-  const stockLinesValid = builtStockLines.length === startedLines.length && !duplicateIngredient;
+  const stockLinesValid = builtStockLines.length === startedStock.length && !duplicateIngredient;
 
-  const canCreate = partnerId !== '' && categoryId !== '' && sourceId !== '' && amountMinor > 0 && amountValid && stockLinesValid;
+  // An other line counts once it has a description; a started one must have
+  // a valid amount greater than zero.
+  const startedOther = otherLines.filter((l) => l.description.trim() !== '');
+  const builtOtherLines: PurchaseOtherLineInput[] = startedOther
+    .filter((l) => l.amountValid && l.amountMinor > 0)
+    .map((l) => ({ description: l.description.trim(), amountMinor: l.amountMinor }));
+  const otherLinesValid = builtOtherLines.length === startedOther.length;
+
+  const totalPreview = sum([...builtStockLines.map((l) => l.costMinor), ...builtOtherLines.map((l) => l.amountMinor)]);
+  const lineCount = builtStockLines.length + builtOtherLines.length;
+
+  const canCreate = sourceId !== '' && lineCount > 0 && totalPreview > 0 && stockLinesValid && otherLinesValid;
 
   const submit = () => {
     if (!canCreate || create.isPending) return;
     create.mutate(
       {
-        partnerId: Number(partnerId),
-        categoryId: Number(categoryId),
-        amountMinor,
         // canCreate guarantees a source is selected, so always send it.
         sourceId: Number(sourceId),
-        ...(description.trim() ? { description: description.trim() } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         ...(builtStockLines.length > 0 ? { stockLines: builtStockLines } : {}),
+        ...(builtOtherLines.length > 0 ? { otherLines: builtOtherLines } : {}),
       },
       {
         onSuccess: () => {
-          // Keep partner, category and source — purchases come in runs —
-          // but clear the amount, description, note and stock lines.
-          setAmountMinor(paisa(0));
-          setDescription('');
-          setNote('');
+          // Keep the source — purchases come in runs — but clear the lines
+          // and note for the next entry.
           setStockLines([]);
+          setOtherLines([]);
+          setNote('');
         },
       },
     );
   };
 
-  const noPartners = !partners.isLoading && (partners.data ?? []).length === 0;
-  const noCategories = !categories.isLoading && (categories.data ?? []).length === 0;
   const noSources = !sources.isLoading && (sources.data ?? []).length === 0;
+  const noIngredients = (ingredients.data?.length ?? 0) === 0;
 
   return (
     <div className="col">
@@ -162,49 +173,15 @@ export function PurchasesScreen(): JSX.Element {
         <div className="card col">
           <h3 style={{ margin: 0 }}>Add a purchase</h3>
 
-          {noCategories && (
-            <p className="muted">
-              No purchase categories yet. Add some under <Link to="/config/purchase-categories">Settings → Purchase categories</Link> first.
-            </p>
-          )}
           {noSources && (
             <p className="muted">
               No “paid from” sources yet. Add them (start with Cash drawer) under{' '}
               <Link to="/config/purchase-sources">Settings → Paid-from sources</Link> first.
             </p>
           )}
-          {noPartners && (
-            <p className="muted">
-              No partners yet. Add them under <Link to="/config/partners">Partners</Link> first.
-            </p>
-          )}
 
           <div>
-            <label htmlFor="purchase-partner">Partner</label>
-            <select id="purchase-partner" value={partnerId} onChange={(event) => setPartnerId(event.target.value === '' ? '' : Number(event.target.value))}>
-              <option value="">Select a partner…</option>
-              {partners.data?.map((partner) => (
-                <option key={partner.id} value={partner.id}>
-                  {partner.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="purchase-category">Category</label>
-            <select id="purchase-category" value={categoryId} onChange={(event) => setCategoryId(event.target.value === '' ? '' : Number(event.target.value))}>
-              <option value="">Select a category…</option>
-              {categories.data?.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="purchase-source">Paid from</label>
+            <label htmlFor="purchase-source">Mode of payment (paid from)</label>
             <select id="purchase-source" value={sourceId} onChange={(event) => setSourceId(event.target.value === '' ? '' : Number(event.target.value))}>
               <option value="">Select a source…</option>
               {sources.data?.map((source) => (
@@ -215,21 +192,11 @@ export function PurchasesScreen(): JSX.Element {
             </select>
           </div>
 
-          <div>
-            <label htmlFor="purchase-description">What was bought (optional)</label>
-            <input id="purchase-description" maxLength={200} placeholder="e.g. Chicken 10kg" value={description} onChange={(event) => setDescription(event.target.value)} />
-          </div>
-
-          <div>
-            <label htmlFor="purchase-amount">Amount (Rs)</label>
-            <MoneyInput id="purchase-amount" valueMinor={amountMinor} onChange={setAmountMinor} onValidityChange={setAmountValid} />
-          </div>
-
+          {/* Ingredient lines — these raise inventory stock. */}
           <div className="col" style={{ gap: 6 }}>
-            <label style={{ marginBottom: 0 }}>Stock received (optional)</label>
+            <label style={{ marginBottom: 0 }}>Ingredients bought</label>
             <p className="muted" style={{ margin: 0 }}>
-              What this purchase added to inventory, and what each ingredient cost. Leave empty for a money-only purchase. The costs here are the
-              breakdown — they needn’t add up to the amount above.
+              Pick an ingredient, its quantity, and what it cost. Each one raises that ingredient’s stock.
             </p>
 
             {stockLines.map((line) => {
@@ -283,7 +250,7 @@ export function PurchasesScreen(): JSX.Element {
 
             {duplicateIngredient && <p className="muted" style={{ margin: 0, color: 'var(--danger)' }}>The same ingredient is listed twice.</p>}
 
-            {(ingredients.data?.length ?? 0) === 0 ? (
+            {noIngredients ? (
               <p className="muted" style={{ margin: 0 }}>
                 No ingredients yet — add them under <Link to="/config/ingredients">Setup → Ingredients</Link> to record stock here.
               </p>
@@ -294,9 +261,50 @@ export function PurchasesScreen(): JSX.Element {
             )}
           </div>
 
+          {/* Other (non-stock) lines — money only, no inventory. */}
+          <div className="col" style={{ gap: 6 }}>
+            <label style={{ marginBottom: 0 }}>Other (non-stock)</label>
+            <p className="muted" style={{ margin: 0 }}>
+              Anything with no ingredient — gas, packaging, repairs. Recorded as spend only; it doesn’t touch inventory.
+            </p>
+
+            {otherLines.map((line) => (
+              <div key={line.key} className="row" style={{ gap: 6, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 150 }}>
+                  <input
+                    aria-label="What was bought"
+                    maxLength={200}
+                    placeholder="e.g. Gas cylinder"
+                    value={line.description}
+                    onChange={(event) => updateOtherLine(line.key, { description: event.target.value })}
+                  />
+                </div>
+                <div style={{ width: 120 }}>
+                  <MoneyInput
+                    valueMinor={line.amountMinor}
+                    onChange={(value) => updateOtherLine(line.key, { amountMinor: value })}
+                    onValidityChange={(valid) => updateOtherLine(line.key, { amountValid: valid })}
+                  />
+                </div>
+                <button className="ghost" aria-label="Remove line" onClick={() => removeOtherLine(line.key)}>
+                  ✕
+                </button>
+              </div>
+            ))}
+
+            <button className="ghost" style={{ alignSelf: 'flex-start' }} onClick={addOtherLine}>
+              + Add other item
+            </button>
+          </div>
+
           <div>
             <label htmlFor="purchase-note">Note (optional)</label>
             <input id="purchase-note" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+          </div>
+
+          <div className="total-line grand">
+            <span>Total</span>
+            <Money minor={totalPreview} />
           </div>
 
           <button className="primary big" disabled={!canCreate || create.isPending} onClick={submit}>
@@ -306,7 +314,7 @@ export function PurchasesScreen(): JSX.Element {
 
         {/* Running totals for the scope shown */}
         <div className="card col">
-          <h3 style={{ margin: 0 }}>{openShift.data ? `This shift (#${openShift.data.id})` : 'Today'}</h3>
+          <h3 style={{ margin: 0 }}>{scope.label}</h3>
           {report.isLoading && <Loading />}
           {report.data && (
             <>
@@ -317,8 +325,6 @@ export function PurchasesScreen(): JSX.Element {
               <p className="muted" style={{ marginTop: 0 }}>
                 {report.data.count} {report.data.count === 1 ? 'purchase' : 'purchases'}
               </p>
-
-              <PurchaseTotals report={report.data} />
 
               <h4 style={{ marginBottom: 4 }}>Paid from</h4>
               <PurchaseBySource report={report.data} />
@@ -348,62 +354,49 @@ export function PurchasesScreen(): JSX.Element {
         </div>
       </div>
 
-      {/* The individual rows, SPLIT into one list per partner — side by
-          side, each with its own subtotal. */}
+      {/* The scope picker and the individual rows. */}
+      {scope.element}
       <ErrorBanner error={report.error} />
       {report.data && report.data.purchases.length === 0 && (
         <div className="card">
-          <h3 style={{ margin: 0 }}>Purchases {openShift.data ? 'this shift' : 'today'}</h3>
+          <h3 style={{ margin: 0 }}>Purchases — {scope.label}</h3>
           <p className="muted">No purchases recorded yet.</p>
         </div>
       )}
-      {report.data && report.data.purchases.length > 0 && <PurchasesByPartnerList report={report.data} openShift={openShift.data !== null && openShift.data !== undefined} />}
+      {report.data && report.data.purchases.length > 0 && <PurchasesList report={report.data} scopeLabel={scope.label} />}
     </div>
   );
 }
 
-/** The purchase list split into one column per partner, side by side —
- * each partner's own purchases with a subtotal, which is what "divide the
- * list, one side per partner" means. */
-function PurchasesByPartnerList({ report, openShift }: { report: PurchaseReport; openShift: boolean }): JSX.Element {
+/** The flat purchase list for the scope in view, newest first. */
+function PurchasesList({ report, scopeLabel }: { report: PurchaseReport; scopeLabel: string }): JSX.Element {
   return (
     <div className="col">
-      <h3 style={{ margin: 0 }}>Purchases {openShift ? 'this shift' : 'today'} — by partner</h3>
-      <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, report.byPartner.length)}, minmax(300px, 1fr))`, alignItems: 'start' }}>
-        {report.byPartner.map((partner) => (
-          <div key={partner.id} className="card col">
-            <div className="row" style={{ alignItems: 'baseline' }}>
-              <h4 style={{ margin: 0, flex: 1 }}>{partner.name}</h4>
-              <strong>
-                <Money minor={partner.totalMinor} />
-              </strong>
-            </div>
-            <p className="muted" style={{ marginTop: 0 }}>
-              {partner.count} {partner.count === 1 ? 'purchase' : 'purchases'}
-            </p>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>Category</th>
-                    <th>What</th>
-                    <th>Paid from</th>
-                    <th className="num">Amount</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.purchases
-                    .filter((purchase) => purchase.partnerId === partner.id)
-                    .map((purchase) => (
-                      <PurchaseRow key={purchase.id} purchase={purchase} />
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ))}
+      <div className="row" style={{ alignItems: 'baseline' }}>
+        <h3 style={{ margin: 0, flex: 1 }}>Purchases — {scopeLabel}</h3>
+        <strong>
+          <Money minor={report.totalMinor} />
+        </strong>
+      </div>
+      <div className="card col">
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>What</th>
+                <th>Paid from</th>
+                <th className="num">Amount</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {report.purchases.map((purchase) => (
+                <PurchaseRow key={purchase.id} purchase={purchase} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -414,18 +407,19 @@ function PurchaseRow({ purchase }: { purchase: Purchase }): JSX.Element {
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState('');
 
+  // What was bought: ingredient lines, then any non-stock lines, then the
+  // free-form description (historic purchases) — whatever the row has.
+  const stockText = purchase.stockLines.map((line) => `${line.ingredientName} ${formatGrams(line.grams)}`);
+  const otherText = purchase.otherLines.map((line) => line.description);
+  const whatLines = [...stockText, ...otherText];
+
   return (
     <tr>
       <td>{new Date(purchase.createdAt).toLocaleString()}</td>
-      <td>{purchase.categoryName}</td>
       <td>
-        {purchase.description ?? <span className="muted">—</span>}
+        {whatLines.length > 0 ? whatLines.join(', ') : purchase.description ?? <span className="muted">—</span>}
+        {purchase.categoryName && <div className="muted line-modifiers">{purchase.categoryName}{purchase.partnerName ? ` · ${purchase.partnerName}` : ''}</div>}
         {purchase.note && <div className="muted line-modifiers">{purchase.note}</div>}
-        {purchase.stockLines.length > 0 && (
-          <div className="muted line-modifiers">
-            {purchase.stockLines.map((line) => `${line.ingredientName} ${formatGrams(line.grams)}`).join(', ')}
-          </div>
-        )}
       </td>
       <td>{purchase.sourceName ?? <span className="muted">—</span>}</td>
       <td className="num">

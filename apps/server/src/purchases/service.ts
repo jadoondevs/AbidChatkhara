@@ -333,13 +333,22 @@ export async function deletePurchaseSource(db: Kysely<Database>, id: number, act
 // Purchases
 // ---------------------------------------------------------------------
 
+/** A non-stock line on a purchase: a named spend with an amount. */
+export interface PurchaseOtherLine {
+  readonly id: number;
+  readonly description: string;
+  readonly amountMinor: Paisa;
+}
+
 export interface PurchaseSummary {
   readonly id: number;
   readonly shiftId: number | null;
-  readonly partnerId: number;
-  readonly partnerName: string;
-  readonly categoryId: number;
-  readonly categoryName: string;
+  /** Null on purchases recorded since the ingredient-first rework; set on
+   * historic purchases. */
+  readonly partnerId: number | null;
+  readonly partnerName: string | null;
+  readonly categoryId: number | null;
+  readonly categoryName: string | null;
   readonly description: string | null;
   readonly amountMinor: Paisa;
   readonly sourceId: number | null;
@@ -357,17 +366,19 @@ export interface PurchaseSummary {
   readonly voidedAt: string | null;
   readonly voidReason: string | null;
   /** The stock this purchase brought in: ingredient + grams + what that
-   * ingredient cost. Empty for a money-only purchase. */
+   * ingredient cost. Empty for a purchase with no ingredient lines. */
   readonly stockLines: PurchaseStockLine[];
+  /** The non-stock lines on this purchase (gas, packaging, …). */
+  readonly otherLines: PurchaseOtherLine[];
 }
 
 interface PurchaseJoinedRow {
   id: number;
   shift_id: number | null;
-  partner_id: number;
-  partner_name: string;
-  purchase_category_id: number;
-  category_name: string;
+  partner_id: number | null;
+  partner_name: string | null;
+  purchase_category_id: number | null;
+  category_name: string | null;
   description: string | null;
   amount_minor: Paisa;
   payment_source_id: number | null;
@@ -407,14 +418,15 @@ function toPurchaseSummary(row: PurchaseJoinedRow): PurchaseSummary {
     voidedAt: row.voided_at,
     voidReason: row.void_reason,
     stockLines: [],
+    otherLines: [],
   };
 }
 
 function purchaseSelect(db: Kysely<Database>) {
   return db
     .selectFrom('purchase')
-    .innerJoin('partner', 'partner.id', 'purchase.partner_id')
-    .innerJoin('purchase_category', 'purchase_category.id', 'purchase.purchase_category_id')
+    .leftJoin('partner', 'partner.id', 'purchase.partner_id')
+    .leftJoin('purchase_category', 'purchase_category.id', 'purchase.purchase_category_id')
     .innerJoin('user as creator', 'creator.id', 'purchase.created_by')
     .leftJoin('user as voider', 'voider.id', 'purchase.voided_by')
     .leftJoin('purchase_source', 'purchase_source.id', 'purchase.payment_source_id')
@@ -442,32 +454,66 @@ function purchaseSelect(db: Kysely<Database>) {
     ]);
 }
 
-export interface CreatePurchaseInput {
-  readonly partnerId: number;
-  readonly categoryId: number;
+/** A non-stock line to record on a purchase: a named spend with an amount. */
+export interface OtherLineInput {
+  readonly description: string;
   readonly amountMinor: Paisa;
+}
+
+export interface CreatePurchaseInput {
   /** Where the money came from (Cash drawer, a person). Optional — a
    * purchase can be saved without one — but the till always sends it. */
   readonly sourceId?: number | undefined;
-  readonly description?: string | undefined;
   readonly note?: string | undefined;
-  /** Optional stock this purchase brought in: ingredient + grams + what
-   * that ingredient cost (the per-item breakdown of the money). Each line
-   * raises that ingredient's stock. Leave empty for a money-only purchase —
-   * exactly how purchases worked before inventory. */
+  /** The ingredient lines: ingredient + grams + what that ingredient cost.
+   * Each raises that ingredient's stock. */
   readonly stockLines?: readonly StockLineInput[] | undefined;
+  /** The non-stock lines (gas, packaging, repairs): a name + an amount,
+   * money only. */
+  readonly otherLines?: readonly OtherLineInput[] | undefined;
+  /**
+   * Legacy / compatibility inputs. New purchases carry no partner or
+   * category (the ingredient-first rework); these are accepted so historic
+   * flows and tests that still pass them keep working. When a partner or
+   * category is given it is validated and stored; otherwise null.
+   */
+  readonly partnerId?: number | undefined;
+  readonly categoryId?: number | undefined;
+  /** When given, used as the purchase total; otherwise the total is the sum
+   * of the lines. */
+  readonly amountMinor?: Paisa | undefined;
+  readonly description?: string | undefined;
 }
 
 export async function createPurchase(db: Kysely<Database>, input: CreatePurchaseInput, actor: PurchaseActor): Promise<PurchaseSummary> {
-  if (!(input.amountMinor > 0)) throw new Error('a purchase needs an amount greater than zero');
+  const stockLines = input.stockLines ?? [];
+  const otherLines = (input.otherLines ?? []).map((line) => ({ description: line.description.trim(), amountMinor: line.amountMinor }));
+  for (const line of otherLines) {
+    if (!line.description) throw new Error('a non-stock line needs a description');
+    if (!(line.amountMinor > 0)) throw new Error('a non-stock line needs an amount greater than zero');
+  }
 
-  const partner = await db.selectFrom('partner').select(['id', 'active']).where('id', '=', input.partnerId).executeTakeFirst();
-  if (!partner) throw new Error(`partner ${input.partnerId} not found`);
-  if (partner.active === 0) throw new Error('that partner is no longer active');
+  // The total is the lines added up, unless an explicit amount is given
+  // (the old money-only shape). Either way a purchase needs money.
+  const linesTotal = sum([...stockLines.map((l) => l.costMinor), ...otherLines.map((l) => l.amountMinor)]);
+  const amountMinor = input.amountMinor ?? linesTotal;
+  if (!(amountMinor > 0)) throw new Error('a purchase needs at least one line, or an amount greater than zero');
 
-  const category = await db.selectFrom('purchase_category').select(['id', 'active']).where('id', '=', input.categoryId).executeTakeFirst();
-  if (!category) throw new Error(`purchase category ${input.categoryId} not found`);
-  if (category.active === 0) throw new Error('that purchase category is no longer active');
+  let partnerId: number | null = null;
+  if (input.partnerId !== undefined) {
+    const partner = await db.selectFrom('partner').select(['id', 'active']).where('id', '=', input.partnerId).executeTakeFirst();
+    if (!partner) throw new Error(`partner ${input.partnerId} not found`);
+    if (partner.active === 0) throw new Error('that partner is no longer active');
+    partnerId = partner.id;
+  }
+
+  let categoryId: number | null = null;
+  if (input.categoryId !== undefined) {
+    const category = await db.selectFrom('purchase_category').select(['id', 'active']).where('id', '=', input.categoryId).executeTakeFirst();
+    if (!category) throw new Error(`purchase category ${input.categoryId} not found`);
+    if (category.active === 0) throw new Error('that purchase category is no longer active');
+    categoryId = category.id;
+  }
 
   if (input.sourceId !== undefined) {
     const source = await db.selectFrom('purchase_source').select(['id', 'active']).where('id', '=', input.sourceId).executeTakeFirst();
@@ -484,17 +530,17 @@ export async function createPurchase(db: Kysely<Database>, input: CreatePurchase
   const note = input.note?.trim() ? input.note.trim() : null;
   const now = new Date().toISOString();
 
-  // The purchase row and any stock it brought in land together or not at
-  // all — so money recorded and stock raised never drift apart.
+  // The purchase row, its stock intake and its other lines land together or
+  // not at all — so money recorded and stock raised never drift apart.
   const inserted = await db.transaction().execute(async (trx) => {
     const row = await trx
       .insertInto('purchase')
       .values({
         shift_id: openShift?.id ?? null,
-        partner_id: input.partnerId,
-        purchase_category_id: input.categoryId,
+        partner_id: partnerId,
+        purchase_category_id: categoryId,
         description,
-        amount_minor: input.amountMinor,
+        amount_minor: amountMinor,
         payment_source_id: input.sourceId ?? null,
         note,
         created_by: actor.actorId,
@@ -506,8 +552,11 @@ export async function createPurchase(db: Kysely<Database>, input: CreatePurchase
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-    if (input.stockLines && input.stockLines.length > 0) {
-      await recordPurchaseStockIntake(trx, row.id, input.stockLines, actor);
+    if (stockLines.length > 0) {
+      await recordPurchaseStockIntake(trx, row.id, stockLines, actor);
+    }
+    for (const line of otherLines) {
+      await trx.insertInto('purchase_other_line').values({ purchase_id: row.id, description: line.description, amount_minor: line.amountMinor }).execute();
     }
     return row;
   });
@@ -525,12 +574,31 @@ export async function createPurchase(db: Kysely<Database>, input: CreatePurchase
   return summary;
 }
 
+/** The non-stock lines of many purchases at once, grouped by purchase id. */
+async function getOtherLinesByPurchase(db: Kysely<Database>, purchaseIds: readonly number[]): Promise<Map<number, PurchaseOtherLine[]>> {
+  const result = new Map<number, PurchaseOtherLine[]>();
+  if (purchaseIds.length === 0) return result;
+  const rows = await db
+    .selectFrom('purchase_other_line')
+    .select(['id', 'purchase_id', 'description', 'amount_minor'])
+    .where('purchase_id', 'in', purchaseIds)
+    .orderBy('id', 'asc')
+    .execute();
+  for (const row of rows) {
+    const list = result.get(row.purchase_id) ?? [];
+    list.push({ id: row.id, description: row.description, amountMinor: row.amount_minor });
+    result.set(row.purchase_id, list);
+  }
+  return result;
+}
+
 export async function getPurchase(db: Kysely<Database>, id: number): Promise<PurchaseSummary | null> {
   const row = await purchaseSelect(db).where('purchase.id', '=', id).executeTakeFirst();
   if (!row) return null;
   const summary = toPurchaseSummary(row as PurchaseJoinedRow);
   const lines = (await getStockLinesByPurchase(db, [id])).get(id) ?? [];
-  return { ...summary, stockLines: lines };
+  const otherLines = (await getOtherLinesByPurchase(db, [id])).get(id) ?? [];
+  return { ...summary, stockLines: lines, otherLines };
 }
 
 /** Void a purchase — the only correction. Keeps the row (and its audit),
@@ -594,8 +662,10 @@ export async function listPurchases(db: Kysely<Database>, opts: PurchaseQueryOpt
   if (!opts.includeVoided) query = query.where('purchase.voided', '=', 0);
   const rows = await query.orderBy('purchase.created_at', 'desc').orderBy('purchase.id', 'desc').execute();
   const summaries = rows.map((row) => toPurchaseSummary(row as PurchaseJoinedRow));
-  const linesByPurchase = await getStockLinesByPurchase(db, summaries.map((s) => s.id));
-  return summaries.map((s) => ({ ...s, stockLines: linesByPurchase.get(s.id) ?? [] }));
+  const ids = summaries.map((s) => s.id);
+  const linesByPurchase = await getStockLinesByPurchase(db, ids);
+  const otherByPurchase = await getOtherLinesByPurchase(db, ids);
+  return summaries.map((s) => ({ ...s, stockLines: linesByPurchase.get(s.id) ?? [], otherLines: otherByPurchase.get(s.id) ?? [] }));
 }
 
 // ---------------------------------------------------------------------
@@ -652,8 +722,8 @@ export async function purchaseReport(
     totalMinor: sum(purchases.map((p) => p.amountMinor)),
     count: purchases.length,
     drawerTotalMinor: sum(purchases.filter((p) => p.sourceIsCashDrawer).map((p) => p.amountMinor)),
-    byCategory: groupBy(purchases, (p) => ({ id: p.categoryId, name: p.categoryName })),
-    byPartner: groupBy(purchases, (p) => ({ id: p.partnerId, name: p.partnerName })),
+    byCategory: groupBy(purchases, (p) => ({ id: p.categoryId ?? 0, name: p.categoryName ?? '—' })),
+    byPartner: groupBy(purchases, (p) => ({ id: p.partnerId ?? 0, name: p.partnerName ?? '—' })),
     bySource: groupBy(purchases, (p) => ({ id: p.sourceId ?? 0, name: p.sourceName ?? '—' })),
     purchases,
   };

@@ -582,10 +582,15 @@ export interface PurchaseStockLineInput {
   costMinor: Paisa;
 }
 
+export interface PurchaseOtherLineInput {
+  description: string;
+  amountMinor: Paisa;
+}
+
 export function useCreatePurchase(): UseMutationResult<
   Purchase,
   Error,
-  { partnerId: number; categoryId: number; amountMinor: Paisa; sourceId?: number; description?: string; note?: string; stockLines?: PurchaseStockLineInput[] }
+  { sourceId?: number; note?: string; stockLines?: PurchaseStockLineInput[]; otherLines?: PurchaseOtherLineInput[] }
 > {
   // A purchase with stock lines moves stock too, so refresh the stock views.
   const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake']);
