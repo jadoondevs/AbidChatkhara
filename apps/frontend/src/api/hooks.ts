@@ -11,6 +11,8 @@ import type {
   Ingredient,
   RecipeComponent,
   RecipeCount,
+  StockOnHandLine,
+  StockIntakeReport,
   FloorBoard,
   PaymentAccount,
   OrderHistory,
@@ -570,17 +572,24 @@ export function usePurchases(params: PurchaseFilter): UseQueryResult<Purchase[]>
   });
 }
 
+export interface PurchaseStockLineInput {
+  ingredientId: number;
+  grams: number;
+  costMinor: Paisa;
+}
+
 export function useCreatePurchase(): UseMutationResult<
   Purchase,
   Error,
-  { partnerId: number; categoryId: number; amountMinor: Paisa; sourceId?: number; description?: string; note?: string }
+  { partnerId: number; categoryId: number; amountMinor: Paisa; sourceId?: number; description?: string; note?: string; stockLines?: PurchaseStockLineInput[] }
 > {
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report']);
+  // A purchase with stock lines moves stock too, so refresh the stock views.
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake']);
   return useMutation({ mutationFn: (vars) => api.post<Purchase>('/api/purchases', vars), onSuccess: invalidate });
 }
 
 export function useVoidPurchase(): UseMutationResult<Purchase, Error, { id: number; reason: string }> {
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report']);
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake']);
   return useMutation({ mutationFn: ({ id, reason }) => api.post<Purchase>(`/api/purchases/${id}/void`, { reason }), onSuccess: invalidate });
 }
 
@@ -783,6 +792,17 @@ export function useRemoveRecipeComponent(): UseMutationResult<RecipeComponent[],
   return useMutation({
     mutationFn: ({ itemId, ingredientId }) => api.del<RecipeComponent[]>(`/api/items/${itemId}/recipe/${ingredientId}`),
     onSuccess: invalidate,
+  });
+}
+
+export function useStockOnHand(): UseQueryResult<StockOnHandLine[]> {
+  return useQuery({ queryKey: ['stock'], queryFn: () => api.get<StockOnHandLine[]>('/api/stock') });
+}
+
+export function useStockIntakeReport(params: DateRange): UseQueryResult<StockIntakeReport> {
+  return useQuery({
+    queryKey: ['stock-intake', params],
+    queryFn: () => api.get<StockIntakeReport>(`/api/reports/stock-intake${query({ ...params })}`),
   });
 }
 

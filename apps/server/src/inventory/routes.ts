@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../identity/require-auth.js';
+import { dateFilterSchema, resolveDateRange } from '../platform/date-range.js';
 import type { Database } from '../platform/db/types.js';
 import {
   createIngredient,
@@ -14,6 +15,8 @@ import {
   renameIngredient,
   setIngredientActive,
   setRecipeComponent,
+  stockIntakeReport,
+  stockOnHand,
 } from './service.js';
 
 const ingredientSchema = z.object({
@@ -34,6 +37,19 @@ const recipeComponentSchema = z.object({
 });
 
 const recipeCountSchema = z.object({ itemId: z.number().int(), componentCount: z.number().int() });
+
+const stockOnHandSchema = z.object({
+  ingredientId: z.number().int(),
+  ingredientName: z.string(),
+  unit: z.string(),
+  active: z.boolean(),
+  grams: z.number().int(),
+});
+
+const stockIntakeReportSchema = z.object({
+  totalCostMinor: z.number().int(),
+  byIngredient: z.array(z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int(), costMinor: z.number().int() })),
+});
 
 export interface InventoryPluginOptions {
   db: Kysely<Database>;
@@ -141,4 +157,16 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
       return removeRecipeComponent(db, { itemId: request.params.itemId, ingredientId: request.params.ingredientId }, { actorId: actor.userId, terminalId: actor.terminalId });
     },
   );
+
+  // ---- stock (phase 2) ----
+
+  app.get('/api/stock', { schema: { response: { 200: z.array(stockOnHandSchema) } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return stockOnHand(db);
+  });
+
+  app.get('/api/reports/stock-intake', { schema: { querystring: dateFilterSchema, response: { 200: stockIntakeReportSchema } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return stockIntakeReport(db, resolveDateRange(request.query));
+  });
 };

@@ -21,7 +21,24 @@ export interface RecipeComponentTable {
   grams: number;
 }
 
+/** One append-only change to an ingredient's stock, in grams. Positive
+ * adds (intake from a purchase), negative removes (consumption, or a void
+ * reversing an earlier intake). See migration 0031. */
+export interface StockMovementTable {
+  id: Generated<number>;
+  ingredient_id: number;
+  grams: number;
+  cost_minor: number;
+  reason: string;
+  ref_type: string | null;
+  ref_id: number | null;
+  note: string | null;
+  created_by: number;
+  created_at: string;
+}
+
 export interface InventoryTables {
   ingredient: IngredientTable;
   recipe_component: RecipeComponentTable;
+  stock_movement: StockMovementTable;
 }

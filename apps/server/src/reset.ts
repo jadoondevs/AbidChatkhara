@@ -38,6 +38,7 @@ const TRANSACTIONAL_TABLES = [
   'purchase',
   'salary_payment',
   'utility_bill',
+  'stock_movement',
   'order_line_modifier',
   'order_line',
   'order',

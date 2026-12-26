@@ -1,4 +1,5 @@
-import type { Kysely } from 'kysely';
+import { sum, type Paisa } from '@pos/shared';
+import type { Kysely, Transaction } from 'kysely';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
 import type { Database } from '../platform/db/types.js';
@@ -269,4 +270,260 @@ export async function removeRecipeComponent(
     before: { ingredientId: input.ingredientId, grams: existing.grams },
   });
   return getRecipe(db, input.itemId);
+}
+
+// ---------------------------------------------------------------------
+// Stock movements (phase 2): stock in from purchases, reversible by void
+// ---------------------------------------------------------------------
+
+/** A stock movement writes a non-null `created_by`, so it needs a real
+ * user — the same shape purchases/salaries use for their ledger rows. */
+export interface StockActor {
+  readonly actorId: number;
+  readonly terminalId: string;
+}
+
+/** One ingredient's intake on a purchase: how many grams came in, and what
+ * that ingredient cost (the per-item cost, the breakdown of the purchase's
+ * money). Grams are a positive whole number; cost is paisa and may be zero. */
+export interface StockLineInput {
+  readonly ingredientId: number;
+  readonly grams: number;
+  readonly costMinor: Paisa;
+}
+
+/**
+ * Record the stock that came in on a purchase: one append-only movement per
+ * line, reason 'purchase', linked back to the purchase so a void can
+ * reverse it. Runs inside the purchase's own transaction so money and stock
+ * land together or not at all.
+ */
+export async function recordPurchaseStockIntake(
+  trx: Transaction<Database>,
+  purchaseId: number,
+  lines: readonly StockLineInput[],
+  actor: StockActor,
+): Promise<void> {
+  if (lines.length === 0) return;
+
+  const now = new Date().toISOString();
+  // Guard every line before writing any, so a bad line rejects the whole
+  // intake rather than leaving half of it recorded.
+  const seen = new Set<number>();
+  for (const line of lines) {
+    if (!Number.isInteger(line.grams) || line.grams <= 0) throw new Error('a stock line needs grams greater than zero');
+    if (!Number.isInteger(line.costMinor) || line.costMinor < 0) throw new Error('a stock line cost cannot be negative');
+    if (seen.has(line.ingredientId)) throw new Error('the same ingredient appears twice in one purchase');
+    seen.add(line.ingredientId);
+    const ingredient = await trx.selectFrom('ingredient').select(['id', 'active']).where('id', '=', line.ingredientId).executeTakeFirst();
+    if (!ingredient) throw new Error(`ingredient ${line.ingredientId} not found`);
+    if (ingredient.active === 0) throw new Error('that ingredient is no longer active');
+  }
+
+  for (const line of lines) {
+    await trx
+      .insertInto('stock_movement')
+      .values({
+        ingredient_id: line.ingredientId,
+        grams: line.grams,
+        cost_minor: line.costMinor,
+        reason: 'purchase',
+        ref_type: 'purchase',
+        ref_id: purchaseId,
+        note: null,
+        created_by: actor.actorId,
+        created_at: now,
+      })
+      .execute();
+  }
+
+  await recordAudit(trx, {
+    actorId: actor.actorId,
+    terminalId: actor.terminalId,
+    action: 'stock.intake',
+    entity: 'purchase',
+    entityId: purchaseId,
+    after: { lines: lines.map((l) => ({ ingredientId: l.ingredientId, grams: l.grams, costMinor: l.costMinor })) },
+  });
+}
+
+/**
+ * Reverse the stock a purchase brought in, when the purchase is voided. For
+ * each intake movement, insert a counter-movement (negative grams, negative
+ * cost, reason 'purchase_void') so the running total returns to where it was
+ * and the history keeps both sides. Idempotent via the purchase's own
+ * double-void guard.
+ */
+export async function reversePurchaseStock(trx: Transaction<Database>, purchaseId: number, actor: StockActor): Promise<void> {
+  const intake = await trx
+    .selectFrom('stock_movement')
+    .select(['ingredient_id', 'grams', 'cost_minor'])
+    .where('ref_type', '=', 'purchase')
+    .where('ref_id', '=', purchaseId)
+    .where('reason', '=', 'purchase')
+    .execute();
+  if (intake.length === 0) return;
+
+  const now = new Date().toISOString();
+  for (const movement of intake) {
+    await trx
+      .insertInto('stock_movement')
+      .values({
+        ingredient_id: movement.ingredient_id,
+        grams: -movement.grams,
+        cost_minor: -movement.cost_minor,
+        reason: 'purchase_void',
+        ref_type: 'purchase',
+        ref_id: purchaseId,
+        note: null,
+        created_by: actor.actorId,
+        created_at: now,
+      })
+      .execute();
+  }
+
+  await recordAudit(trx, {
+    actorId: actor.actorId,
+    terminalId: actor.terminalId,
+    action: 'stock.intake_reverse',
+    entity: 'purchase',
+    entityId: purchaseId,
+    before: { lines: intake.map((m) => ({ ingredientId: m.ingredient_id, grams: m.grams, costMinor: m.cost_minor })) },
+  });
+}
+
+/** The stock lines recorded on one purchase (its live intake), for showing
+ * on the purchase. Excludes the reversing movements. */
+export interface PurchaseStockLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly grams: number;
+  readonly costMinor: Paisa;
+}
+
+/** The live stock lines of many purchases at once, grouped by purchase id —
+ * so a purchase list can show each row's intake without an N+1 query. */
+export async function getStockLinesByPurchase(db: Kysely<Database>, purchaseIds: readonly number[]): Promise<Map<number, PurchaseStockLine[]>> {
+  const result = new Map<number, PurchaseStockLine[]>();
+  if (purchaseIds.length === 0) return result;
+  const rows = await db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .select([
+      'stock_movement.ref_id as ref_id',
+      'stock_movement.ingredient_id as ingredient_id',
+      'ingredient.name as ingredient_name',
+      'stock_movement.grams as grams',
+      'stock_movement.cost_minor as cost_minor',
+    ])
+    .where('stock_movement.ref_type', '=', 'purchase')
+    .where('stock_movement.reason', '=', 'purchase')
+    .where('stock_movement.ref_id', 'in', purchaseIds)
+    .orderBy('ingredient.sort_order', 'asc')
+    .orderBy('ingredient.name', 'asc')
+    .execute();
+  for (const row of rows) {
+    const list = result.get(row.ref_id as number) ?? [];
+    list.push({ ingredientId: row.ingredient_id, ingredientName: row.ingredient_name, grams: row.grams, costMinor: row.cost_minor as Paisa });
+    result.set(row.ref_id as number, list);
+  }
+  return result;
+}
+
+export async function getPurchaseStockLines(db: Kysely<Database>, purchaseId: number): Promise<PurchaseStockLine[]> {
+  const rows = await db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .select(['stock_movement.ingredient_id as ingredient_id', 'ingredient.name as ingredient_name', 'stock_movement.grams as grams', 'stock_movement.cost_minor as cost_minor'])
+    .where('stock_movement.ref_type', '=', 'purchase')
+    .where('stock_movement.ref_id', '=', purchaseId)
+    .where('stock_movement.reason', '=', 'purchase')
+    .orderBy('ingredient.sort_order', 'asc')
+    .orderBy('ingredient.name', 'asc')
+    .execute();
+  return rows.map((row) => ({ ingredientId: row.ingredient_id, ingredientName: row.ingredient_name, grams: row.grams, costMinor: row.cost_minor as Paisa }));
+}
+
+/** Stock on hand for every ingredient: the net grams over all its
+ * movements. Negative is possible and is shown (warn-only) — it never
+ * blocks anything. Retired ingredients with stock are still listed. */
+export interface StockOnHandLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly unit: string;
+  readonly active: boolean;
+  readonly grams: number;
+}
+
+export async function stockOnHand(db: Kysely<Database>): Promise<StockOnHandLine[]> {
+  const rows = await db
+    .selectFrom('ingredient')
+    .leftJoin('stock_movement', 'stock_movement.ingredient_id', 'ingredient.id')
+    .select((eb) => [
+      'ingredient.id as ingredient_id',
+      'ingredient.name as ingredient_name',
+      'ingredient.unit as unit',
+      'ingredient.active as active',
+      eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams'),
+    ])
+    .groupBy(['ingredient.id', 'ingredient.name', 'ingredient.unit', 'ingredient.active'])
+    .orderBy('ingredient.sort_order', 'asc')
+    .orderBy('ingredient.name', 'asc')
+    .execute();
+  return rows.map((row) => ({
+    ingredientId: row.ingredient_id,
+    ingredientName: row.ingredient_name,
+    unit: row.unit,
+    active: row.active === 1,
+    grams: Number(row.grams),
+  }));
+}
+
+/**
+ * "What came in" over a shift or a date range: per ingredient, the grams
+ * taken in and the money spent on it, plus the totals. Built from live
+ * intake only (reason 'purchase'); a voided purchase's reversal removes its
+ * grams and cost, so a fully voided intake nets to zero.
+ */
+export interface StockIntakeLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly grams: number;
+  readonly costMinor: Paisa;
+}
+
+export interface StockIntakeReport {
+  readonly totalCostMinor: Paisa;
+  readonly byIngredient: StockIntakeLine[];
+}
+
+export async function stockIntakeReport(
+  db: Kysely<Database>,
+  opts: { fromInclusive?: string | undefined; toExclusive?: string | undefined } = {},
+): Promise<StockIntakeReport> {
+  let query = db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .where('stock_movement.ref_type', '=', 'purchase');
+  if (opts.fromInclusive) query = query.where('stock_movement.created_at', '>=', opts.fromInclusive);
+  if (opts.toExclusive) query = query.where('stock_movement.created_at', '<', opts.toExclusive);
+
+  const rows = await query
+    .select((eb) => [
+      'stock_movement.ingredient_id as ingredient_id',
+      'ingredient.name as ingredient_name',
+      eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams'),
+      eb.fn.coalesce(eb.fn.sum('stock_movement.cost_minor'), eb.lit(0)).as('cost_minor'),
+    ])
+    .groupBy(['stock_movement.ingredient_id', 'ingredient.name'])
+    .execute();
+
+  // A fully voided intake nets to zero grams and zero cost — drop those so
+  // the view shows only stock that actually came in and stayed.
+  const byIngredient: StockIntakeLine[] = rows
+    .map((row) => ({ ingredientId: row.ingredient_id, ingredientName: row.ingredient_name, grams: Number(row.grams), costMinor: Number(row.cost_minor) as Paisa }))
+    .filter((line) => line.grams !== 0 || line.costMinor !== 0)
+    .sort((a, b) => b.costMinor - a.costMinor || a.ingredientName.localeCompare(b.ingredientName));
+
+  return { totalCostMinor: sum(byIngredient.map((l) => l.costMinor)), byIngredient };
 }

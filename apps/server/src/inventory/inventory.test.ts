@@ -1,7 +1,10 @@
+import { paisa } from '@pos/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCategory, createItem } from '../catalog/service.js';
 import { createUser } from '../identity/service.js';
+import { createPartner } from '../partners/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
+import { createPurchase, createPurchaseCategory, getPurchase, voidPurchase } from '../purchases/service.js';
 import {
   createIngredient,
   deleteIngredient,
@@ -12,6 +15,8 @@ import {
   renameIngredient,
   setIngredientActive,
   setRecipeComponent,
+  stockIntakeReport,
+  stockOnHand,
 } from './service.js';
 
 /**
@@ -110,6 +115,111 @@ describe('inventory (ingredients + recipes)', () => {
       const recipe = await getRecipe(ctx.db, biryani.id);
       expect(recipe).toHaveLength(1);
       expect(recipe[0]).toMatchObject({ ingredientId: chicken.id, grams: 250, ingredientActive: false });
+    });
+  });
+
+  describe('stock intake from purchases (phase 2)', () => {
+    async function purchaseSetup() {
+      const base = await setup();
+      const partner = await createPartner(ctx.db, 'Restaurant', base.actor);
+      const category = await createPurchaseCategory(ctx.db, { name: 'Meat' }, base.actor);
+      return { ...base, partner, category };
+    }
+
+    it('raises stock and records per-ingredient cost when a purchase carries stock lines', async () => {
+      const { actor, chicken, rice, partner, category } = await purchaseSetup();
+      const purchase = await createPurchase(
+        ctx.db,
+        {
+          partnerId: partner.id,
+          categoryId: category.id,
+          amountMinor: paisa(25000_00),
+          stockLines: [
+            { ingredientId: chicken.id, grams: 15000, costMinor: paisa(18000_00) },
+            { ingredientId: rice.id, grams: 40000, costMinor: paisa(7000_00) },
+          ],
+        },
+        actor,
+      );
+
+      // The purchase carries its stock lines back.
+      expect(purchase.stockLines.map((l) => [l.ingredientName, l.grams, l.costMinor])).toEqual([
+        ['Biryani chicken', 15000, 18000_00],
+        ['Rice', 40000, 7000_00],
+      ]);
+
+      // Stock on hand reflects the intake.
+      const onHand = await stockOnHand(ctx.db);
+      expect(onHand.find((s) => s.ingredientId === chicken.id)?.grams).toBe(15000);
+      expect(onHand.find((s) => s.ingredientId === rice.id)?.grams).toBe(40000);
+
+      // The "what came in" report splits grams and money by ingredient.
+      const intake = await stockIntakeReport(ctx.db, {});
+      expect(intake.totalCostMinor).toBe(25000_00);
+      expect(intake.byIngredient.map((l) => [l.ingredientName, l.grams, l.costMinor])).toEqual([
+        ['Biryani chicken', 15000, 18000_00],
+        ['Rice', 40000, 7000_00],
+      ]);
+    });
+
+    it('leaves stock untouched for a money-only purchase (no stock lines)', async () => {
+      const { actor, partner, category } = await purchaseSetup();
+      await createPurchase(ctx.db, { partnerId: partner.id, categoryId: category.id, amountMinor: paisa(500_00) }, actor);
+      expect((await stockOnHand(ctx.db)).every((s) => s.grams === 0)).toBe(true);
+      expect((await stockIntakeReport(ctx.db, {})).byIngredient).toEqual([]);
+    });
+
+    it('reverses the stock when the purchase is voided', async () => {
+      const { actor, chicken, partner, category } = await purchaseSetup();
+      const purchase = await createPurchase(
+        ctx.db,
+        { partnerId: partner.id, categoryId: category.id, amountMinor: paisa(18000_00), stockLines: [{ ingredientId: chicken.id, grams: 15000, costMinor: paisa(18000_00) }] },
+        actor,
+      );
+      expect((await stockOnHand(ctx.db)).find((s) => s.ingredientId === chicken.id)?.grams).toBe(15000);
+
+      await voidPurchase(ctx.db, purchase.id, { reason: 'wrong supplier' }, actor);
+
+      // Net stock returns to zero, and the voided purchase drops out of the
+      // intake report (its reversal nets its grams and cost away).
+      expect((await stockOnHand(ctx.db)).find((s) => s.ingredientId === chicken.id)?.grams).toBe(0);
+      expect((await stockIntakeReport(ctx.db, {})).byIngredient).toEqual([]);
+
+      // The voided purchase still reports its original stock lines (history).
+      const after = await getPurchase(ctx.db, purchase.id);
+      expect(after?.voided).toBe(true);
+      expect(after?.stockLines).toHaveLength(1);
+    });
+
+    it('rejects a stock line with a retired ingredient or a duplicate ingredient, and records nothing', async () => {
+      const { actor, chicken, rice, partner, category } = await purchaseSetup();
+      await setIngredientActive(ctx.db, rice.id, false, actor);
+      await expect(
+        createPurchase(
+          ctx.db,
+          { partnerId: partner.id, categoryId: category.id, amountMinor: paisa(1000_00), stockLines: [{ ingredientId: rice.id, grams: 100, costMinor: paisa(0) }] },
+          actor,
+        ),
+      ).rejects.toThrow(/no longer active/);
+
+      await expect(
+        createPurchase(
+          ctx.db,
+          {
+            partnerId: partner.id,
+            categoryId: category.id,
+            amountMinor: paisa(1000_00),
+            stockLines: [
+              { ingredientId: chicken.id, grams: 100, costMinor: paisa(0) },
+              { ingredientId: chicken.id, grams: 200, costMinor: paisa(0) },
+            ],
+          },
+          actor,
+        ),
+      ).rejects.toThrow(/twice/);
+
+      // The rejected purchase left no stock behind (the transaction rolled back).
+      expect((await stockOnHand(ctx.db)).every((s) => s.grams === 0)).toBe(true);
     });
   });
 });

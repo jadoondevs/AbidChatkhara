@@ -2,6 +2,13 @@ import { sum, type Paisa } from '@pos/shared';
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
+import {
+  getStockLinesByPurchase,
+  recordPurchaseStockIntake,
+  reversePurchaseStock,
+  type PurchaseStockLine,
+  type StockLineInput,
+} from '../inventory/service.js';
 import type { Database } from '../platform/db/types.js';
 
 /** A purchase and its void write a non-null `created_by` / `voided_by`, so
@@ -349,6 +356,9 @@ export interface PurchaseSummary {
   readonly voidedByName: string | null;
   readonly voidedAt: string | null;
   readonly voidReason: string | null;
+  /** The stock this purchase brought in: ingredient + grams + what that
+   * ingredient cost. Empty for a money-only purchase. */
+  readonly stockLines: PurchaseStockLine[];
 }
 
 interface PurchaseJoinedRow {
@@ -396,6 +406,7 @@ function toPurchaseSummary(row: PurchaseJoinedRow): PurchaseSummary {
     voidedByName: row.voided_by_name,
     voidedAt: row.voided_at,
     voidReason: row.void_reason,
+    stockLines: [],
   };
 }
 
@@ -440,6 +451,11 @@ export interface CreatePurchaseInput {
   readonly sourceId?: number | undefined;
   readonly description?: string | undefined;
   readonly note?: string | undefined;
+  /** Optional stock this purchase brought in: ingredient + grams + what
+   * that ingredient cost (the per-item breakdown of the money). Each line
+   * raises that ingredient's stock. Leave empty for a money-only purchase —
+   * exactly how purchases worked before inventory. */
+  readonly stockLines?: readonly StockLineInput[] | undefined;
 }
 
 export async function createPurchase(db: Kysely<Database>, input: CreatePurchaseInput, actor: PurchaseActor): Promise<PurchaseSummary> {
@@ -468,25 +484,33 @@ export async function createPurchase(db: Kysely<Database>, input: CreatePurchase
   const note = input.note?.trim() ? input.note.trim() : null;
   const now = new Date().toISOString();
 
-  const inserted = await db
-    .insertInto('purchase')
-    .values({
-      shift_id: openShift?.id ?? null,
-      partner_id: input.partnerId,
-      purchase_category_id: input.categoryId,
-      description,
-      amount_minor: input.amountMinor,
-      payment_source_id: input.sourceId ?? null,
-      note,
-      created_by: actor.actorId,
-      created_at: now,
-      voided: 0,
-      voided_by: null,
-      voided_at: null,
-      void_reason: null,
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
+  // The purchase row and any stock it brought in land together or not at
+  // all — so money recorded and stock raised never drift apart.
+  const inserted = await db.transaction().execute(async (trx) => {
+    const row = await trx
+      .insertInto('purchase')
+      .values({
+        shift_id: openShift?.id ?? null,
+        partner_id: input.partnerId,
+        purchase_category_id: input.categoryId,
+        description,
+        amount_minor: input.amountMinor,
+        payment_source_id: input.sourceId ?? null,
+        note,
+        created_by: actor.actorId,
+        created_at: now,
+        voided: 0,
+        voided_by: null,
+        voided_at: null,
+        void_reason: null,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    if (input.stockLines && input.stockLines.length > 0) {
+      await recordPurchaseStockIntake(trx, row.id, input.stockLines, actor);
+    }
+    return row;
+  });
 
   const summary = await getPurchase(db, inserted.id);
   if (!summary) throw new Error('purchase vanished immediately after insert');
@@ -503,7 +527,10 @@ export async function createPurchase(db: Kysely<Database>, input: CreatePurchase
 
 export async function getPurchase(db: Kysely<Database>, id: number): Promise<PurchaseSummary | null> {
   const row = await purchaseSelect(db).where('purchase.id', '=', id).executeTakeFirst();
-  return row ? toPurchaseSummary(row as PurchaseJoinedRow) : null;
+  if (!row) return null;
+  const summary = toPurchaseSummary(row as PurchaseJoinedRow);
+  const lines = (await getStockLinesByPurchase(db, [id])).get(id) ?? [];
+  return { ...summary, stockLines: lines };
 }
 
 /** Void a purchase — the only correction. Keeps the row (and its audit),
@@ -514,11 +541,15 @@ export async function voidPurchase(db: Kysely<Database>, id: number, input: { re
   if (!before) throw new Error(`purchase ${id} not found`);
   if (before.voided) throw new Error('that purchase is already voided');
 
-  await db
-    .updateTable('purchase')
-    .set({ voided: 1, voided_by: actor.actorId, voided_at: new Date().toISOString(), void_reason: input.reason.trim() })
-    .where('id', '=', id)
-    .execute();
+  // Void the purchase and reverse the stock it brought in, together.
+  await db.transaction().execute(async (trx) => {
+    await trx
+      .updateTable('purchase')
+      .set({ voided: 1, voided_by: actor.actorId, voided_at: new Date().toISOString(), void_reason: input.reason.trim() })
+      .where('id', '=', id)
+      .execute();
+    await reversePurchaseStock(trx, id, actor);
+  });
 
   const after = await getPurchase(db, id);
   if (!after) throw new Error('purchase vanished during void');
@@ -562,7 +593,9 @@ export async function listPurchases(db: Kysely<Database>, opts: PurchaseQueryOpt
   if (opts.sourceId !== undefined) query = query.where('purchase.payment_source_id', '=', opts.sourceId);
   if (!opts.includeVoided) query = query.where('purchase.voided', '=', 0);
   const rows = await query.orderBy('purchase.created_at', 'desc').orderBy('purchase.id', 'desc').execute();
-  return rows.map((row) => toPurchaseSummary(row as PurchaseJoinedRow));
+  const summaries = rows.map((row) => toPurchaseSummary(row as PurchaseJoinedRow));
+  const linesByPurchase = await getStockLinesByPurchase(db, summaries.map((s) => s.id));
+  return summaries.map((s) => ({ ...s, stockLines: linesByPurchase.get(s.id) ?? [] }));
 }
 
 // ---------------------------------------------------------------------

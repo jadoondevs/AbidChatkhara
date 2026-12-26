@@ -23,6 +23,7 @@ import { IngredientsConfigScreen } from './screens/IngredientsConfigScreen.tsx';
 import { RecipesScreen } from './screens/RecipesScreen.tsx';
 import { SetupScreen } from './screens/SetupScreen.tsx';
 import { ShiftScreen } from './screens/ShiftScreen.tsx';
+import { StockScreen } from './screens/StockScreen.tsx';
 import { StaffMealScreen } from './screens/StaffMealScreen.tsx';
 import { UtilityTypeConfigScreen } from './screens/UtilityTypeConfigScreen.tsx';
 import { WorkersConfigScreen } from './screens/WorkersConfigScreen.tsx';
@@ -73,6 +74,7 @@ const MANAGEMENT = [
   // Expenses (purchases, salaries, …) is the money-out hub; recording is a
   // cashier+ task, so it sits with the back-office group not the live floor.
   { to: '/expenses', label: 'Expenses', minimum: 'cashier' },
+  { to: '/inventory', label: 'Inventory', minimum: 'manager' },
   { to: '/reports', label: 'Reports', minimum: 'manager' },
   { to: '/setup', label: 'Setup', minimum: 'manager' },
 ] as const;
@@ -248,6 +250,14 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <RecipesScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/inventory"
+            element={
+              <RoleGate minimum="manager">
+                <StockScreen />
               </RoleGate>
             }
           />

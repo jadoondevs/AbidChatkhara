@@ -56,6 +56,9 @@ const purchaseSchema = z.object({
   voidedByName: z.string().nullable(),
   voidedAt: z.string().nullable(),
   voidReason: z.string().nullable(),
+  stockLines: z.array(
+    z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int(), costMinor: z.number().int() }),
+  ),
 });
 
 const purchaseGroupLineSchema = z.object({ id: z.number().int(), name: z.string(), count: z.number().int(), totalMinor: z.number().int() });
@@ -230,6 +233,10 @@ export const purchasesRoutes: FastifyPluginAsync<PurchasesPluginOptions> = async
           sourceId: z.number().int().optional(),
           description: z.string().max(200).optional(),
           note: z.string().max(500).optional(),
+          stockLines: z
+            .array(z.object({ ingredientId: z.number().int(), grams: z.number().int().positive(), costMinor: paisaSchema }))
+            .max(50)
+            .optional(),
         }),
         response: { 201: purchaseSchema },
       },

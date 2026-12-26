@@ -479,6 +479,39 @@ export interface Purchase {
   voidedByName: string | null;
   voidedAt: string | null;
   voidReason: string | null;
+  /** Stock this purchase brought in: ingredient + grams + its cost. Empty
+   * for a money-only purchase. */
+  stockLines: PurchaseStockLine[];
+}
+
+/** One ingredient's intake on a purchase. */
+export interface PurchaseStockLine {
+  ingredientId: number;
+  ingredientName: string;
+  grams: number;
+  costMinor: Paisa;
+}
+
+/** An ingredient's current stock on hand, in grams (net of all movements). */
+export interface StockOnHandLine {
+  ingredientId: number;
+  ingredientName: string;
+  unit: string;
+  active: boolean;
+  grams: number;
+}
+
+export interface StockIntakeLine {
+  ingredientId: number;
+  ingredientName: string;
+  grams: number;
+  costMinor: Paisa;
+}
+
+/** "What came in" over a period: grams and money spent, per ingredient. */
+export interface StockIntakeReport {
+  totalCostMinor: Paisa;
+  byIngredient: StockIntakeLine[];
 }
 
 export interface PurchaseGroupLine {
