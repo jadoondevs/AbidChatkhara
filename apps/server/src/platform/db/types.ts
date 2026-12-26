@@ -4,6 +4,7 @@ import type { ConsumptionTables } from '../../consumption/tables.js';
 import type { DeliveryTables } from '../../delivery/tables.js';
 import type { GratuityTables } from '../../gratuity/tables.js';
 import type { IdentityTables } from '../../identity/tables.js';
+import type { InventoryTables } from '../../inventory/tables.js';
 import type { OrderingTables } from '../../ordering/tables.js';
 import type { PartnersTables } from '../../partners/tables.js';
 import type { PurchasesTables } from '../../purchases/tables.js';
@@ -26,6 +27,7 @@ export interface Database
   extends IdentityTables,
     SyncQueueTables,
     CatalogTables,
+    InventoryTables,
     OrderingTables,
     PartnersTables,
     PurchasesTables,

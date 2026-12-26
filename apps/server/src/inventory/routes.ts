@@ -1,0 +1,144 @@
+import type { FastifyPluginAsync } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import type { Kysely } from 'kysely';
+import { z } from 'zod';
+import { requireAuth, requireRole } from '../identity/require-auth.js';
+import type { Database } from '../platform/db/types.js';
+import {
+  createIngredient,
+  deleteIngredient,
+  getRecipe,
+  listIngredients,
+  recipeCounts,
+  removeRecipeComponent,
+  renameIngredient,
+  setIngredientActive,
+  setRecipeComponent,
+} from './service.js';
+
+const ingredientSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  unit: z.string(),
+  active: z.boolean(),
+  sortOrder: z.number().int(),
+  createdAt: z.string(),
+});
+
+const recipeComponentSchema = z.object({
+  ingredientId: z.number().int(),
+  ingredientName: z.string(),
+  unit: z.string(),
+  grams: z.number().int(),
+  ingredientActive: z.boolean(),
+});
+
+const recipeCountSchema = z.object({ itemId: z.number().int(), componentCount: z.number().int() });
+
+export interface InventoryPluginOptions {
+  db: Kysely<Database>;
+}
+
+/**
+ * Inventory phase 1: ingredients and recipes.
+ *
+ * Reading ingredients and recipes is open to any signed-in user; managing
+ * them (ingredients list, recipe edits) is a manager action — recipes are
+ * configuration, gated like the menu.
+ */
+export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async (fastify, { db }) => {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
+  // ---- ingredients (Setup) ----
+
+  app.get(
+    '/api/ingredients',
+    { schema: { querystring: z.object({ includeInactive: z.coerce.boolean().optional() }), response: { 200: z.array(ingredientSchema) } } },
+    async (request, reply) => {
+      requireAuth(request, reply);
+      return listIngredients(db, { includeInactive: request.query.includeInactive });
+    },
+  );
+
+  app.post(
+    '/api/ingredients',
+    { schema: { body: z.object({ name: z.string().min(1), unit: z.string().max(16).optional() }), response: { 201: ingredientSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      reply.code(201);
+      return createIngredient(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.patch(
+    '/api/ingredients/:id',
+    { schema: { params: z.object({ id: z.coerce.number().int() }), body: z.object({ name: z.string().min(1) }), response: { 200: ingredientSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return renameIngredient(db, request.params.id, request.body.name, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.patch(
+    '/api/ingredients/:id/active',
+    { schema: { params: z.object({ id: z.coerce.number().int() }), body: z.object({ active: z.boolean() }), response: { 200: ingredientSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return setIngredientActive(db, request.params.id, request.body.active, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.delete(
+    '/api/ingredients/:id',
+    { schema: { params: z.object({ id: z.coerce.number().int() }), response: { 200: z.object({ outcome: z.enum(['deleted', 'retired']) }) } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      const outcome = await deleteIngredient(db, request.params.id, { actorId: actor.userId, terminalId: actor.terminalId });
+      return { outcome };
+    },
+  );
+
+  // ---- recipes ----
+
+  app.get('/api/recipe-counts', { schema: { response: { 200: z.array(recipeCountSchema) } } }, async (request, reply) => {
+    requireAuth(request, reply);
+    return recipeCounts(db);
+  });
+
+  app.get(
+    '/api/items/:itemId/recipe',
+    { schema: { params: z.object({ itemId: z.coerce.number().int() }), response: { 200: z.array(recipeComponentSchema) } } },
+    async (request, reply) => {
+      requireAuth(request, reply);
+      return getRecipe(db, request.params.itemId);
+    },
+  );
+
+  app.put(
+    '/api/items/:itemId/recipe/:ingredientId',
+    {
+      schema: {
+        params: z.object({ itemId: z.coerce.number().int(), ingredientId: z.coerce.number().int() }),
+        body: z.object({ grams: z.number().int().positive() }),
+        response: { 200: z.array(recipeComponentSchema) },
+      },
+    },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return setRecipeComponent(
+        db,
+        { itemId: request.params.itemId, ingredientId: request.params.ingredientId, grams: request.body.grams },
+        { actorId: actor.userId, terminalId: actor.terminalId },
+      );
+    },
+  );
+
+  app.delete(
+    '/api/items/:itemId/recipe/:ingredientId',
+    { schema: { params: z.object({ itemId: z.coerce.number().int(), ingredientId: z.coerce.number().int() }), response: { 200: z.array(recipeComponentSchema) } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return removeRecipeComponent(db, { itemId: request.params.itemId, ingredientId: request.params.ingredientId }, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+};

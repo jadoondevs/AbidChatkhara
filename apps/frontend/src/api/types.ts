@@ -590,6 +590,34 @@ export interface UtilityReport {
   bills: UtilityBill[];
 }
 
+/** An ingredient the restaurant buys and consumes, tracked in grams.
+ * Inventory phase 1 — the recipe book; no stock figures yet. */
+export interface Ingredient {
+  id: number;
+  name: string;
+  unit: string;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
+/** One line of a dish's recipe: how many grams of an ingredient it uses. */
+export interface RecipeComponent {
+  ingredientId: number;
+  ingredientName: string;
+  unit: string;
+  grams: number;
+  /** False once the ingredient has been retired — still shown so the
+   * figure is not lost, flagged so it can be cleaned up. */
+  ingredientActive: boolean;
+}
+
+/** How many ingredients each dish's recipe lists — the recipe-book overview. */
+export interface RecipeCount {
+  itemId: number;
+  componentCount: number;
+}
+
 export interface OwnershipShare {
   partnerId: number;
   shareBp: number;

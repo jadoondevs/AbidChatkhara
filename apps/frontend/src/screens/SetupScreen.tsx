@@ -70,6 +70,22 @@ const GROUPS: SetupGroup[] = [
     ],
   },
   {
+    title: 'Inventory',
+    blurb: 'Ingredients and the recipes that use them.',
+    links: [
+      {
+        to: '/config/ingredients',
+        label: 'Ingredients',
+        description: 'What the kitchen buys and cooks with, tracked in grams.',
+      },
+      {
+        to: '/config/recipes',
+        label: 'Recipe book',
+        description: 'How many grams of each ingredient a dish uses. A record for now — stock tracking comes later.',
+      },
+    ],
+  },
+  {
     title: 'People',
     blurb: 'The staff the restaurant tracks.',
     links: [

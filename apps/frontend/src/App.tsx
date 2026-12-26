@@ -19,6 +19,8 @@ import { PurchaseSourceConfigScreen } from './screens/PurchaseSourceConfigScreen
 import { RidersConfigScreen } from './screens/RidersConfigScreen.tsx';
 import { ReportsScreen } from './screens/ReportsScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { IngredientsConfigScreen } from './screens/IngredientsConfigScreen.tsx';
+import { RecipesScreen } from './screens/RecipesScreen.tsx';
 import { SetupScreen } from './screens/SetupScreen.tsx';
 import { ShiftScreen } from './screens/ShiftScreen.tsx';
 import { StaffMealScreen } from './screens/StaffMealScreen.tsx';
@@ -230,6 +232,22 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <UtilityTypeConfigScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/config/ingredients"
+            element={
+              <RoleGate minimum="manager">
+                <IngredientsConfigScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/config/recipes"
+            element={
+              <RoleGate minimum="manager">
+                <RecipesScreen />
               </RoleGate>
             }
           />

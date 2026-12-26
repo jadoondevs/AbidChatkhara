@@ -8,6 +8,7 @@ import { catalogRoutes } from './catalog/routes.js';
 import { consumptionRoutes } from './consumption/routes.js';
 import { resolveSession } from './identity/auth.js';
 import { identityRoutes } from './identity/routes.js';
+import { inventoryRoutes } from './inventory/routes.js';
 import { orderingRoutes } from './ordering/routes.js';
 import { partnersRoutes } from './partners/routes.js';
 import { purchasesRoutes } from './purchases/routes.js';
@@ -69,6 +70,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
 
   await app.register(identityRoutes, { db: opts.db });
   await app.register(catalogRoutes, { db: opts.db });
+  await app.register(inventoryRoutes, { db: opts.db });
   await app.register(orderingRoutes, { db: opts.db });
   await app.register(partnersRoutes, { db: opts.db });
   await app.register(purchasesRoutes, { db: opts.db });

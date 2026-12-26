@@ -8,6 +8,9 @@ import type {
   BillTotals,
   BlockingOrder,
   Category,
+  Ingredient,
+  RecipeComponent,
+  RecipeCount,
   FloorBoard,
   PaymentAccount,
   OrderHistory,
@@ -721,6 +724,65 @@ export function useUtilityReport(params: { month?: string; typeId?: number; sour
   return useQuery({
     queryKey: ['utility-report', params],
     queryFn: () => api.get<UtilityReport>(`/api/reports/utilities${query({ ...params })}`),
+  });
+}
+
+// ---------------------------------------------------------------------
+// Inventory phase 1: ingredients (Setup) + recipes (the recipe book)
+// ---------------------------------------------------------------------
+
+export function useIngredients(includeInactive = false): UseQueryResult<Ingredient[]> {
+  return useQuery({
+    queryKey: ['ingredients', includeInactive],
+    queryFn: () => api.get<Ingredient[]>(`/api/ingredients${query({ includeInactive })}`),
+  });
+}
+
+export function useCreateIngredient(): UseMutationResult<Ingredient, Error, { name: string; unit?: string }> {
+  const invalidate = useInvalidateOnSuccess(['ingredients']);
+  return useMutation({ mutationFn: (body) => api.post<Ingredient>('/api/ingredients', body), onSuccess: invalidate });
+}
+
+export function useRenameIngredient(): UseMutationResult<Ingredient, Error, { id: number; name: string }> {
+  const invalidate = useInvalidateOnSuccess(['ingredients']);
+  return useMutation({ mutationFn: ({ id, name }) => api.patch<Ingredient>(`/api/ingredients/${id}`, { name }), onSuccess: invalidate });
+}
+
+export function useSetIngredientActive(): UseMutationResult<Ingredient, Error, { id: number; active: boolean }> {
+  const invalidate = useInvalidateOnSuccess(['ingredients']);
+  return useMutation({ mutationFn: ({ id, active }) => api.patch<Ingredient>(`/api/ingredients/${id}/active`, { active }), onSuccess: invalidate });
+}
+
+export function useDeleteIngredient(): UseMutationResult<{ outcome: 'deleted' | 'retired' }, Error, number> {
+  const invalidate = useInvalidateOnSuccess(['ingredients', 'recipe']);
+  return useMutation({ mutationFn: (id) => api.del<{ outcome: 'deleted' | 'retired' }>(`/api/ingredients/${id}`), onSuccess: invalidate });
+}
+
+export function useRecipeCounts(): UseQueryResult<RecipeCount[]> {
+  return useQuery({ queryKey: ['recipe-counts'], queryFn: () => api.get<RecipeCount[]>('/api/recipe-counts') });
+}
+
+export function useRecipe(itemId: number | null): UseQueryResult<RecipeComponent[]> {
+  return useQuery({
+    queryKey: ['recipe', itemId],
+    queryFn: () => api.get<RecipeComponent[]>(`/api/items/${itemId}/recipe`),
+    enabled: itemId !== null,
+  });
+}
+
+export function useSetRecipeComponent(): UseMutationResult<RecipeComponent[], Error, { itemId: number; ingredientId: number; grams: number }> {
+  const invalidate = useInvalidateOnSuccess(['recipe', 'recipe-counts']);
+  return useMutation({
+    mutationFn: ({ itemId, ingredientId, grams }) => api.put<RecipeComponent[]>(`/api/items/${itemId}/recipe/${ingredientId}`, { grams }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveRecipeComponent(): UseMutationResult<RecipeComponent[], Error, { itemId: number; ingredientId: number }> {
+  const invalidate = useInvalidateOnSuccess(['recipe', 'recipe-counts']);
+  return useMutation({
+    mutationFn: ({ itemId, ingredientId }) => api.del<RecipeComponent[]>(`/api/items/${itemId}/recipe/${ingredientId}`),
+    onSuccess: invalidate,
   });
 }
 
