@@ -514,6 +514,19 @@ export interface StockIntakeReport {
   byIngredient: StockIntakeLine[];
 }
 
+export interface StockConsumptionLine {
+  ingredientId: number;
+  ingredientName: string;
+  grams: number;
+}
+
+/** "What went out" over a period: grams consumed by paid bills, per
+ * ingredient (net of refunds). */
+export interface StockConsumptionReport {
+  totalGrams: number;
+  byIngredient: StockConsumptionLine[];
+}
+
 export interface PurchaseGroupLine {
   id: number;
   name: string;

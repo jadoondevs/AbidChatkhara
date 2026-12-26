@@ -527,3 +527,161 @@ export async function stockIntakeReport(
 
   return { totalCostMinor: sum(byIngredient.map((l) => l.costMinor)), byIngredient };
 }
+
+// ---------------------------------------------------------------------
+// Stock consumption (phase 3): a paid bill deducts its recipes' stock
+// ---------------------------------------------------------------------
+
+/**
+ * Deduct the stock a just-closed order consumed: for each live (non-voided)
+ * line, its item's recipe in grams times the line quantity, as one negative
+ * movement per ingredient (reason 'consumption', linked to the order line
+ * so a refund can reverse exactly that line). Runs inside the close
+ * transaction, so a bill's stock goes down exactly when it is paid.
+ *
+ * Warn-only: this never blocks a sale, even if it drives stock negative —
+ * negative stock is a signal on the Inventory screen, not a gate. An order
+ * line whose item has no recipe simply consumes nothing.
+ */
+export async function recordOrderConsumption(trx: Transaction<Database>, orderId: number, actor: StockActor): Promise<void> {
+  const lines = await trx.selectFrom('order_line').select(['id', 'item_id', 'qty']).where('order_id', '=', orderId).where('voided', '=', 0).execute();
+  if (lines.length === 0) return;
+
+  const now = new Date().toISOString();
+  let moved = 0;
+  for (const line of lines) {
+    const components = await trx.selectFrom('recipe_component').select(['ingredient_id', 'grams']).where('item_id', '=', line.item_id).execute();
+    for (const component of components) {
+      const grams = component.grams * line.qty;
+      if (grams <= 0) continue;
+      await trx
+        .insertInto('stock_movement')
+        .values({
+          ingredient_id: component.ingredient_id,
+          grams: -grams,
+          cost_minor: 0,
+          reason: 'consumption',
+          ref_type: 'order_line',
+          ref_id: line.id,
+          note: null,
+          created_by: actor.actorId,
+          created_at: now,
+        })
+        .execute();
+      moved += 1;
+    }
+  }
+
+  if (moved > 0) {
+    await recordAudit(trx, {
+      actorId: actor.actorId,
+      terminalId: actor.terminalId,
+      action: 'stock.consume',
+      entity: 'order',
+      entityId: orderId,
+      after: { movements: moved },
+    });
+  }
+}
+
+/** Reverse the consumption of specific order lines (a line or whole-order
+ * refund): per line per ingredient, insert a counter-movement for whatever
+ * stock the line still has deducted. Idempotent — running again nets to
+ * zero and writes nothing. */
+async function reverseConsumptionForLines(trx: Transaction<Database>, lineIds: readonly number[], orderId: number, actor: StockActor): Promise<void> {
+  if (lineIds.length === 0) return;
+  const rows = await trx
+    .selectFrom('stock_movement')
+    .select((eb) => ['ref_id as ref_id', 'ingredient_id as ingredient_id', eb.fn.sum('grams').as('net')])
+    .where('ref_type', '=', 'order_line')
+    .where('reason', 'in', ['consumption', 'consumption_void'])
+    .where('ref_id', 'in', lineIds)
+    .groupBy(['ref_id', 'ingredient_id'])
+    .execute();
+
+  const now = new Date().toISOString();
+  let reversed = 0;
+  for (const row of rows) {
+    const net = Number(row.net);
+    if (net === 0) continue;
+    await trx
+      .insertInto('stock_movement')
+      .values({
+        ingredient_id: row.ingredient_id,
+        grams: -net,
+        cost_minor: 0,
+        reason: 'consumption_void',
+        ref_type: 'order_line',
+        ref_id: row.ref_id,
+        note: null,
+        created_by: actor.actorId,
+        created_at: now,
+      })
+      .execute();
+    reversed += 1;
+  }
+
+  if (reversed > 0) {
+    await recordAudit(trx, {
+      actorId: actor.actorId,
+      terminalId: actor.terminalId,
+      action: 'stock.consume_reverse',
+      entity: 'order',
+      entityId: orderId,
+      after: { movements: reversed },
+    });
+  }
+}
+
+/** Reverse every line's consumption for an order (a full-order refund). */
+export async function reverseOrderConsumption(trx: Transaction<Database>, orderId: number, actor: StockActor): Promise<void> {
+  const lines = await trx.selectFrom('order_line').select('id').where('order_id', '=', orderId).execute();
+  await reverseConsumptionForLines(trx, lines.map((l) => l.id), orderId, actor);
+}
+
+/** Reverse one order line's consumption (a single-line refund). */
+export async function reverseLineConsumption(trx: Transaction<Database>, orderId: number, orderLineId: number, actor: StockActor): Promise<void> {
+  await reverseConsumptionForLines(trx, [orderLineId], orderId, actor);
+}
+
+/**
+ * "What went out" over a shift or date range: per ingredient, the grams
+ * consumed by paid bills (net of refunds) and the totals. The mirror of the
+ * intake report — together they are the what-came-in / what-went-out view.
+ */
+export interface StockConsumptionLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly grams: number;
+}
+
+export interface StockConsumptionReport {
+  readonly totalGrams: number;
+  readonly byIngredient: StockConsumptionLine[];
+}
+
+export async function stockConsumptionReport(
+  db: Kysely<Database>,
+  opts: { fromInclusive?: string | undefined; toExclusive?: string | undefined } = {},
+): Promise<StockConsumptionReport> {
+  let query = db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .where('stock_movement.reason', 'in', ['consumption', 'consumption_void']);
+  if (opts.fromInclusive) query = query.where('stock_movement.created_at', '>=', opts.fromInclusive);
+  if (opts.toExclusive) query = query.where('stock_movement.created_at', '<', opts.toExclusive);
+
+  const rows = await query
+    .select((eb) => ['stock_movement.ingredient_id as ingredient_id', 'ingredient.name as ingredient_name', eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams')])
+    .groupBy(['stock_movement.ingredient_id', 'ingredient.name'])
+    .execute();
+
+  // Movements are negative (out); report the positive amount that went out,
+  // net of any reversal. Drop ingredients that net to zero.
+  const byIngredient: StockConsumptionLine[] = rows
+    .map((row) => ({ ingredientId: row.ingredient_id, ingredientName: row.ingredient_name, grams: -Number(row.grams) }))
+    .filter((line) => line.grams !== 0)
+    .sort((a, b) => b.grams - a.grams || a.ingredientName.localeCompare(b.ingredientName));
+
+  return { totalGrams: byIngredient.reduce((acc, l) => acc + l.grams, 0), byIngredient };
+}

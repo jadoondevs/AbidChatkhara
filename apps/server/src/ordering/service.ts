@@ -2,6 +2,7 @@ import { add, paisa, proportionalAmount, roundToRupee, sub, type Paisa } from '@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { getItem, getItemModifierPrice, getModifier, getCurrentPrice, listDisabledModifiersForItem, listModifierGroupsForItem } from '../catalog/service.js';
 import { recordAudit } from '../identity/audit.js';
+import { recordOrderConsumption } from '../inventory/service.js';
 import type { Database } from '../platform/db/types.js';
 import { eventBus } from '../platform/events/bus.js';
 import { getSetting } from '../settings/service.js';
@@ -1755,6 +1756,10 @@ export async function closeOrderInTransaction(
     before: { status: 'billed' },
     after: { status: 'closed', invoiceNo: input.invoiceNo },
   });
+
+  // The bill is paid — deduct the stock its recipes consumed. Warn-only:
+  // this never blocks the close, even if an ingredient goes negative.
+  await recordOrderConsumption(trx, orderId, { actorId: input.closedBy, terminalId: input.terminalId });
 
   return toOrderSummary(updated);
 }

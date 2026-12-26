@@ -4,6 +4,7 @@ import { recordConsumptionInTransaction, type ConsumptionRecordSummary, type Set
 import { computeMealCharge } from '../consumption/policy.js';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
+import { reverseLineConsumption, reverseOrderConsumption } from '../inventory/service.js';
 import { closeOrderInTransaction, OrderStateError, type OrderSummary } from '../ordering/service.js';
 import { recordDeliveryChargeEntryInTransaction, reverseDeliveryChargeEntriesInTransaction } from '../delivery/service.js';
 import { recordServiceChargeEntryInTransaction, reverseServiceChargeEntriesInTransaction } from '../gratuity/service.js';
@@ -954,6 +955,11 @@ export async function refundOrder(db: Kysely<Database>, orderId: number, input: 
       // A delivery charge is owed to the rider the same way — a full
       // refund reverses it so the rider's payout nets back out.
       await reverseDeliveryChargeEntriesInTransaction(trx, orderId, actor);
+      // The food comes back too — return the stock the order consumed.
+      await reverseOrderConsumption(trx, orderId, actor);
+    } else if (input.orderLineId !== undefined) {
+      // A single-line refund returns just that line's consumed stock.
+      await reverseLineConsumption(trx, orderId, input.orderLineId, actor);
     }
 
     const amountToRefund = paisa(-sum(reversals.map((r) => r.amountMinor))); // reversal amounts are negative; refund is positive

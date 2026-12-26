@@ -13,6 +13,7 @@ import type {
   RecipeCount,
   StockOnHandLine,
   StockIntakeReport,
+  StockConsumptionReport,
   FloorBoard,
   PaymentAccount,
   OrderHistory,
@@ -232,6 +233,9 @@ function useOrderMutation<TVars, TData>(fn: (vars: TVars) => Promise<TData>): Us
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['order'] });
+      // Paying a bill deducts recipe stock, so keep the stock views live.
+      void queryClient.invalidateQueries({ queryKey: ['stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['stock-consumption'] });
     },
   });
 }
@@ -329,7 +333,7 @@ export function useVoidOrder(): UseMutationResult<OrderDetail, Error, { orderId:
  * till offers it where cancelling a sale is the honest answer, and lets
  * the 403 speak for itself when the cashier is not one. */
 export function useRefundOrder(): UseMutationResult<{ refundPaymentId: number }, Error, { orderId: number; reason: string }> {
-  const invalidate = useInvalidateOnSuccess(['order', 'orders', 'board', 'order-history']);
+  const invalidate = useInvalidateOnSuccess(['order', 'orders', 'board', 'order-history', 'stock', 'stock-consumption']);
   return useMutation({
     mutationFn: ({ orderId, reason }) => api.post<{ refundPaymentId: number }>(`/api/orders/${orderId}/refund`, { reason }),
     onSuccess: invalidate,
@@ -803,6 +807,13 @@ export function useStockIntakeReport(params: DateRange): UseQueryResult<StockInt
   return useQuery({
     queryKey: ['stock-intake', params],
     queryFn: () => api.get<StockIntakeReport>(`/api/reports/stock-intake${query({ ...params })}`),
+  });
+}
+
+export function useStockConsumptionReport(params: DateRange): UseQueryResult<StockConsumptionReport> {
+  return useQuery({
+    queryKey: ['stock-consumption', params],
+    queryFn: () => api.get<StockConsumptionReport>(`/api/reports/stock-consumption${query({ ...params })}`),
   });
 }
 

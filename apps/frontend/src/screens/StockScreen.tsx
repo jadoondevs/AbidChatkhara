@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useStockIntakeReport, useStockOnHand, type DateRange } from '../api/hooks.js';
+import { useStockConsumptionReport, useStockIntakeReport, useStockOnHand, type DateRange } from '../api/hooks.js';
 import { ErrorBanner, Loading, Money } from '../components/ui.tsx';
 import { formatGrams } from './PurchasesScreen.tsx';
 
@@ -29,6 +29,7 @@ export function StockScreen(): JSX.Element {
   const [to, setTo] = useState(localDay(new Date()));
   const range: DateRange = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   const intake = useStockIntakeReport(range);
+  const consumption = useStockConsumptionReport(range);
 
   return (
     <div className="col">
@@ -133,6 +134,35 @@ export function StockScreen(): JSX.Element {
             </>
           )}
         </div>
+      </div>
+
+      {/* What went out — the mirror of "what came in", same period */}
+      <div className="card col">
+        <h3 style={{ margin: 0 }}>What went out ({from || '…'} → {to || '…'})</h3>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Stock consumed by paid bills over this period, from each dish’s recipe (net of refunds).
+        </p>
+        {consumption.isLoading && <Loading />}
+        <ErrorBanner error={consumption.error} />
+        {consumption.data && consumption.data.byIngredient.length === 0 && <p className="muted">No stock recorded as going out over this period.</p>}
+        {consumption.data && consumption.data.byIngredient.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th className="num">Went out</th>
+              </tr>
+            </thead>
+            <tbody>
+              {consumption.data.byIngredient.map((line) => (
+                <tr key={line.ingredientId}>
+                  <td>{line.ingredientName}</td>
+                  <td className="num">{formatGrams(line.grams)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

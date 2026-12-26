@@ -15,6 +15,7 @@ import {
   renameIngredient,
   setIngredientActive,
   setRecipeComponent,
+  stockConsumptionReport,
   stockIntakeReport,
   stockOnHand,
 } from './service.js';
@@ -49,6 +50,11 @@ const stockOnHandSchema = z.object({
 const stockIntakeReportSchema = z.object({
   totalCostMinor: z.number().int(),
   byIngredient: z.array(z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int(), costMinor: z.number().int() })),
+});
+
+const stockConsumptionReportSchema = z.object({
+  totalGrams: z.number().int(),
+  byIngredient: z.array(z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int() })),
 });
 
 export interface InventoryPluginOptions {
@@ -168,5 +174,10 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
   app.get('/api/reports/stock-intake', { schema: { querystring: dateFilterSchema, response: { 200: stockIntakeReportSchema } } }, async (request, reply) => {
     requireRole(request, reply, 'manager');
     return stockIntakeReport(db, resolveDateRange(request.query));
+  });
+
+  app.get('/api/reports/stock-consumption', { schema: { querystring: dateFilterSchema, response: { 200: stockConsumptionReportSchema } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return stockConsumptionReport(db, resolveDateRange(request.query));
   });
 };
