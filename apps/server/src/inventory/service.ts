@@ -1106,3 +1106,124 @@ export async function recipeCostingReport(db: Kysely<Database>): Promise<RecipeC
 
   return { byItem };
 }
+
+// ---------------------------------------------------------------------
+// Stock variance (phase 7): loss and discrepancy, valued at cost
+// ---------------------------------------------------------------------
+
+/** Value `grams` of an ingredient at a cost-per-kilogram rate, keeping the
+ * sign (a loss stays negative). Display only — paisa lost to rounding are
+ * expected, as everywhere stock is valued. */
+function valueOfGramsAtKg(costPerKgMinor: Paisa, grams: number): Paisa {
+  if (grams === 0 || costPerKgMinor === 0) return 0 as Paisa;
+  const magnitude = divideBy(mulQty(costPerKgMinor, Math.abs(grams)), 1000);
+  return grams < 0 ? sub(0 as Paisa, magnitude) : magnitude;
+}
+
+/**
+ * One ingredient's variance over a period: the grams that moved for each
+ * non-trade reason, and what they are worth at weighted-average cost.
+ * `count` is the unexplained discrepancy a physical count reconciled
+ * (negative = less on the shelf than the books expected — shrinkage);
+ * `wastage` is recorded loss (always negative); `adjustment` is a manual
+ * correction (either sign).
+ */
+export interface StockVarianceLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly countGrams: number;
+  readonly wastageGrams: number;
+  readonly adjustmentGrams: number;
+  readonly avgCostPerKgMinor: Paisa;
+  readonly countValueMinor: Paisa;
+  readonly wastageValueMinor: Paisa;
+  readonly adjustmentValueMinor: Paisa;
+  /** count + wastage + adjustment, valued — negative is a net loss. */
+  readonly netValueMinor: Paisa;
+}
+
+export interface StockVarianceReport {
+  readonly byIngredient: StockVarianceLine[];
+  readonly totalCountValueMinor: Paisa;
+  readonly totalWastageValueMinor: Paisa;
+  readonly totalAdjustmentValueMinor: Paisa;
+  /** The headline: total value of all variance — negative is a net loss. */
+  readonly totalNetValueMinor: Paisa;
+}
+
+/**
+ * What stock was lost or unaccounted for in a period, in money. Because
+ * consumption is driven straight from recipes as bills are paid, the only
+ * discrepancies that can appear are physical-count corrections, recorded
+ * wastage and manual adjustments — this report gathers those three,
+ * valued at each ingredient's weighted-average purchase cost, so the
+ * owner sees the rupee cost of shrinkage and waste, worst loss first.
+ */
+export async function stockVarianceReport(
+  db: Kysely<Database>,
+  opts: { fromInclusive?: string | undefined; toExclusive?: string | undefined } = {},
+): Promise<StockVarianceReport> {
+  // Cost basis: net purchased grams and cost per ingredient (all time).
+  const purchaseRows = await db
+    .selectFrom('stock_movement')
+    .select((eb) => ['ingredient_id as id', eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams'), eb.fn.coalesce(eb.fn.sum('cost_minor'), eb.lit(0)).as('cost')])
+    .where('reason', 'in', ['purchase', 'purchase_void'])
+    .groupBy('ingredient_id')
+    .execute();
+  const costPerKg = new Map<number, Paisa>();
+  for (const row of purchaseRows) {
+    const grams = Number(row.grams);
+    costPerKg.set(row.id, grams > 0 ? divideBy(mulQty(Number(row.cost) as Paisa, 1000), grams) : (0 as Paisa));
+  }
+
+  // Variance movements in the period, per ingredient and reason.
+  let query = db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .where('stock_movement.reason', 'in', ['count', 'wastage', 'adjustment']);
+  if (opts.fromInclusive) query = query.where('stock_movement.created_at', '>=', opts.fromInclusive);
+  if (opts.toExclusive) query = query.where('stock_movement.created_at', '<', opts.toExclusive);
+  const rows = await query
+    .select(['stock_movement.ingredient_id as ingredient_id', 'ingredient.name as ingredient_name', 'stock_movement.reason as reason', 'stock_movement.grams as grams'])
+    .execute();
+
+  const by = new Map<number, { name: string; count: number; wastage: number; adjustment: number }>();
+  for (const row of rows) {
+    const entry = by.get(row.ingredient_id) ?? { name: row.ingredient_name, count: 0, wastage: 0, adjustment: 0 };
+    const grams = Number(row.grams);
+    if (row.reason === 'count') entry.count += grams;
+    else if (row.reason === 'wastage') entry.wastage += grams;
+    else entry.adjustment += grams;
+    by.set(row.ingredient_id, entry);
+  }
+
+  const byIngredient: StockVarianceLine[] = [...by.entries()]
+    .map(([ingredientId, { name, count, wastage, adjustment }]) => {
+      const rate = costPerKg.get(ingredientId) ?? (0 as Paisa);
+      const countValueMinor = valueOfGramsAtKg(rate, count);
+      const wastageValueMinor = valueOfGramsAtKg(rate, wastage);
+      const adjustmentValueMinor = valueOfGramsAtKg(rate, adjustment);
+      return {
+        ingredientId,
+        ingredientName: name,
+        countGrams: count,
+        wastageGrams: wastage,
+        adjustmentGrams: adjustment,
+        avgCostPerKgMinor: rate,
+        countValueMinor,
+        wastageValueMinor,
+        adjustmentValueMinor,
+        netValueMinor: sum([countValueMinor, wastageValueMinor, adjustmentValueMinor]),
+      };
+    })
+    .filter((l) => l.countGrams !== 0 || l.wastageGrams !== 0 || l.adjustmentGrams !== 0)
+    .sort((a, b) => a.netValueMinor - b.netValueMinor || a.ingredientName.localeCompare(b.ingredientName));
+
+  return {
+    byIngredient,
+    totalCountValueMinor: sum(byIngredient.map((l) => l.countValueMinor)),
+    totalWastageValueMinor: sum(byIngredient.map((l) => l.wastageValueMinor)),
+    totalAdjustmentValueMinor: sum(byIngredient.map((l) => l.adjustmentValueMinor)),
+    totalNetValueMinor: sum(byIngredient.map((l) => l.netValueMinor)),
+  };
+}

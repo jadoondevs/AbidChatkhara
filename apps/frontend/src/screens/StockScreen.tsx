@@ -5,12 +5,12 @@ import {
   useRecordStockAdjustment,
   useRecordStockCount,
   useRecordWastage,
-  useStockAdjustmentReport,
   useStockConsumptionReport,
   useStockIntakeReport,
   useStockLedger,
   useStockOnHand,
   useStockValuation,
+  useStockVarianceReport,
   type DateRange,
 } from '../api/hooks.js';
 import type { StockOnHandLine } from '../api/types.js';
@@ -77,7 +77,7 @@ export function StockScreen(): JSX.Element {
   const range: DateRange = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   const intake = useStockIntakeReport(range);
   const consumption = useStockConsumptionReport(range);
-  const adjustments = useStockAdjustmentReport(range);
+  const variance = useStockVarianceReport(range);
 
   const managed = onHand.data?.find((l) => l.ingredientId === manageId) ?? null;
   const lowLines = (onHand.data ?? []).filter((l) => l.low);
@@ -270,40 +270,41 @@ export function StockScreen(): JSX.Element {
         )}
       </div>
 
-      {/* Wastage & adjustments over the same period */}
+      {/* Stock variance — the cost of loss over the same period */}
       <div className="card col">
-        <h3 style={{ margin: 0 }}>Wastage &amp; adjustments ({from || '…'} → {to || '…'})</h3>
+        <h3 style={{ margin: 0 }}>Stock variance ({from || '…'} → {to || '…'})</h3>
         <p className="muted" style={{ marginTop: 0 }}>
-          Stock written off as wastage, and the net of manual counts and adjustments, over this period.
+          What loss and discrepancy cost over this period, valued at average cost. Count shrinkage is stock a physical count found missing;
+          wastage is written off; adjustment is a manual correction. A negative total is a net loss.
         </p>
-        {adjustments.isLoading && <Loading />}
-        <ErrorBanner error={adjustments.error} />
-        {adjustments.data && adjustments.data.byIngredient.length === 0 && <p className="muted">No wastage or adjustments recorded over this period.</p>}
-        {adjustments.data && adjustments.data.byIngredient.length > 0 && (
+        {variance.isLoading && <Loading />}
+        <ErrorBanner error={variance.error} />
+        {variance.data && variance.data.byIngredient.length === 0 && <p className="muted">No wastage, counts or adjustments recorded over this period.</p>}
+        {variance.data && variance.data.byIngredient.length > 0 && (
           <>
-            <div className="total-line grand">
-              <span>Total wastage</span>
-              <span>{formatGrams(adjustments.data.totalWastageGrams)}</span>
+            <div className="total-line grand" style={variance.data.totalNetValueMinor < 0 ? { color: 'var(--danger)' } : undefined}>
+              <span>Net {variance.data.totalNetValueMinor < 0 ? 'loss' : 'variance'}</span>
+              <Money minor={variance.data.totalNetValueMinor} />
             </div>
             <table>
               <thead>
                 <tr>
                   <th>Ingredient</th>
+                  <th className="num">Count</th>
                   <th className="num">Wastage</th>
-                  <th className="num">Net adjustment</th>
+                  <th className="num">Adjustment</th>
+                  <th className="num">Net</th>
                 </tr>
               </thead>
               <tbody>
-                {adjustments.data.byIngredient.map((line) => (
+                {variance.data.byIngredient.map((line) => (
                   <tr key={line.ingredientId}>
                     <td>{line.ingredientName}</td>
-                    <td className="num">{line.wastageGrams === 0 ? <span className="muted">—</span> : formatGrams(line.wastageGrams)}</td>
-                    <td className="num">
-                      {line.adjustmentGrams === 0 ? (
-                        <span className="muted">—</span>
-                      ) : (
-                        `${line.adjustmentGrams > 0 ? '+' : ''}${formatGrams(line.adjustmentGrams)}`
-                      )}
+                    <td className="num">{line.countValueMinor === 0 ? <span className="muted">—</span> : <Money minor={line.countValueMinor} />}</td>
+                    <td className="num">{line.wastageValueMinor === 0 ? <span className="muted">—</span> : <Money minor={line.wastageValueMinor} />}</td>
+                    <td className="num">{line.adjustmentValueMinor === 0 ? <span className="muted">—</span> : <Money minor={line.adjustmentValueMinor} />}</td>
+                    <td className="num" style={line.netValueMinor < 0 ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
+                      <Money minor={line.netValueMinor} />
                     </td>
                   </tr>
                 ))}

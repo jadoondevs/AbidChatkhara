@@ -14,6 +14,7 @@ import {
   stockLedger,
   stockOnHand,
   stockValuation,
+  stockVarianceReport,
 } from './service.js';
 
 /**
@@ -147,5 +148,46 @@ describe('manual stock moves', () => {
     await setIngredientPar(ctx.db, chicken.id, 0, actor);
     await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 2400 }, actor);
     expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.low).toBe(false);
+  });
+
+  it('values count shrinkage, wastage and adjustments at average cost', async () => {
+    const { actor, chicken } = await setup();
+    // Buy 10kg for Rs 1000 → Rs 100/kg → Rs 0.10/g.
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+
+    // Waste 500g → −Rs 50. A physical count finds 9000g where the books
+    // expect 9500g → a 500g shrinkage → −Rs 50.
+    await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 500 }, actor);
+    await recordStockCount(ctx.db, { ingredientId: chicken.id, countedGrams: 9000 }, actor);
+
+    const report = await stockVarianceReport(ctx.db);
+    const line = report.byIngredient.find((l) => l.ingredientId === chicken.id)!;
+    expect(line.avgCostPerKgMinor).toBe(100_00);
+    expect(line.wastageGrams).toBe(-500);
+    expect(line.wastageValueMinor).toBe(-50_00);
+    expect(line.countGrams).toBe(-500);
+    expect(line.countValueMinor).toBe(-50_00);
+    expect(line.adjustmentGrams).toBe(0);
+    expect(line.netValueMinor).toBe(-100_00);
+    expect(report.totalNetValueMinor).toBe(-100_00);
+    expect(report.totalWastageValueMinor).toBe(-50_00);
+
+    // A positive adjustment (found stock) offsets, valued the same way.
+    await recordStockAdjustment(ctx.db, { ingredientId: chicken.id, grams: 200 }, actor);
+    const after = await stockVarianceReport(ctx.db);
+    const l2 = after.byIngredient.find((x) => x.ingredientId === chicken.id)!;
+    expect(l2.adjustmentGrams).toBe(200);
+    expect(l2.adjustmentValueMinor).toBe(20_00);
+    expect(l2.netValueMinor).toBe(-80_00);
+  });
+
+  it('respects the date range', async () => {
+    const { actor, chicken } = await setup();
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 500 }, actor);
+    // A window before any wastage sees nothing.
+    const empty = await stockVarianceReport(ctx.db, { toExclusive: '2000-01-01T00:00:00.000Z' });
+    expect(empty.byIngredient).toHaveLength(0);
+    expect(empty.totalNetValueMinor).toBe(0);
   });
 });

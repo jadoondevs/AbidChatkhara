@@ -550,6 +550,27 @@ export interface MenuEngineeringReport {
   totalQty: number;
 }
 
+export interface StockVarianceLine {
+  ingredientId: number;
+  ingredientName: string;
+  countGrams: number;
+  wastageGrams: number;
+  adjustmentGrams: number;
+  avgCostPerKgMinor: Paisa;
+  countValueMinor: Paisa;
+  wastageValueMinor: Paisa;
+  adjustmentValueMinor: Paisa;
+  netValueMinor: Paisa;
+}
+
+export interface StockVarianceReport {
+  byIngredient: StockVarianceLine[];
+  totalCountValueMinor: Paisa;
+  totalWastageValueMinor: Paisa;
+  totalAdjustmentValueMinor: Paisa;
+  totalNetValueMinor: Paisa;
+}
+
 export interface StockIntakeLine {
   ingredientId: number;
   ingredientName: string;

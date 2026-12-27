@@ -21,6 +21,7 @@ import {
   recordStockCount,
   recordWastage,
   stockAdjustmentReport,
+  stockVarianceReport,
   stockConsumptionReport,
   stockIntakeReport,
   stockLedger,
@@ -90,6 +91,27 @@ const stockAdjustmentReportSchema = z.object({
   totalWastageGrams: z.number().int(),
   byIngredient: z.array(
     z.object({ ingredientId: z.number().int(), ingredientName: z.string(), wastageGrams: z.number().int(), adjustmentGrams: z.number().int() }),
+  ),
+});
+
+const stockVarianceReportSchema = z.object({
+  totalCountValueMinor: z.number().int(),
+  totalWastageValueMinor: z.number().int(),
+  totalAdjustmentValueMinor: z.number().int(),
+  totalNetValueMinor: z.number().int(),
+  byIngredient: z.array(
+    z.object({
+      ingredientId: z.number().int(),
+      ingredientName: z.string(),
+      countGrams: z.number().int(),
+      wastageGrams: z.number().int(),
+      adjustmentGrams: z.number().int(),
+      avgCostPerKgMinor: z.number().int(),
+      countValueMinor: z.number().int(),
+      wastageValueMinor: z.number().int(),
+      adjustmentValueMinor: z.number().int(),
+      netValueMinor: z.number().int(),
+    }),
   ),
 });
 
@@ -295,6 +317,11 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
   app.get('/api/reports/stock-adjustments', { schema: { querystring: dateFilterSchema, response: { 200: stockAdjustmentReportSchema } } }, async (request, reply) => {
     requireRole(request, reply, 'manager');
     return stockAdjustmentReport(db, resolveDateRange(request.query));
+  });
+
+  app.get('/api/reports/stock-variance', { schema: { querystring: dateFilterSchema, response: { 200: stockVarianceReportSchema } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return stockVarianceReport(db, resolveDateRange(request.query));
   });
 
   app.get('/api/stock/valuation', { schema: { response: { 200: stockValuationSchema } } }, async (request, reply) => {
