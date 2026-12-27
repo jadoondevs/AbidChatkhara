@@ -9,6 +9,8 @@ export interface IngredientTable {
   active: number;
   sort_order: number;
   created_at: string;
+  /** Reorder threshold in grams; 0 means no low-stock alert (see 0033). */
+  par_grams: Generated<number>;
 }
 
 /** One line of a dish's recipe: item_id uses `grams` of ingredient_id. At

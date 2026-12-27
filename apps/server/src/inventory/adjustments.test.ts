@@ -9,8 +9,10 @@ import {
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
+  setIngredientPar,
   stockAdjustmentReport,
   stockLedger,
+  stockOnHand,
   stockValuation,
 } from './service.js';
 
@@ -120,5 +122,30 @@ describe('manual stock moves', () => {
     expect(line.avgCostPerKgMinor).toBe(0);
     expect(line.valueMinor).toBe(0);
     expect(valuation.totalMinor).toBe(0);
+  });
+
+  it('flags an ingredient as low when on-hand falls to or below its par level', async () => {
+    const { actor, chicken } = await setup();
+    // No par set → never low, whatever the stock.
+    await recordStockCount(ctx.db, { ingredientId: chicken.id, countedGrams: 100 }, actor);
+    expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.low).toBe(false);
+
+    // Set a 2kg par; 100g is well below it → low.
+    const updated = await setIngredientPar(ctx.db, chicken.id, 2000, actor);
+    expect(updated.parGrams).toBe(2000);
+    const line = (await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)!;
+    expect(line.parGrams).toBe(2000);
+    expect(line.low).toBe(true);
+
+    // Restock above par → no longer low. At exactly par it still reads low.
+    await recordStockCount(ctx.db, { ingredientId: chicken.id, countedGrams: 2000 }, actor);
+    expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.low).toBe(true);
+    await recordStockCount(ctx.db, { ingredientId: chicken.id, countedGrams: 2500 }, actor);
+    expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.low).toBe(false);
+
+    // Clearing the par (0) turns the alert off.
+    await setIngredientPar(ctx.db, chicken.id, 0, actor);
+    await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 2400 }, actor);
+    expect((await stockOnHand(ctx.db)).find((l) => l.ingredientId === chicken.id)?.low).toBe(false);
   });
 });

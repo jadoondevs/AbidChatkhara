@@ -510,6 +510,8 @@ export interface StockOnHandLine {
   unit: string;
   active: boolean;
   grams: number;
+  parGrams: number;
+  low: boolean;
 }
 
 export interface StockIntakeLine {
@@ -598,6 +600,7 @@ export interface OwnerOverview {
   expensesMinor: Paisa;
   netMinor: Paisa;
   stockValueMinor: Paisa;
+  lowStockCount: number;
   paymentMethodBreakdown: { paymentMethodId: number; paymentMethodName: string; totalMinor: Paisa }[];
 }
 
@@ -719,6 +722,8 @@ export interface Ingredient {
   active: boolean;
   sortOrder: number;
   createdAt: string;
+  /** Reorder threshold in grams; 0 means no low-stock alert. */
+  parGrams: number;
 }
 
 /** One line of a dish's recipe: how many grams of an ingredient it uses. */

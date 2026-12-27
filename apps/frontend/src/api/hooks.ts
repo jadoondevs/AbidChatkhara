@@ -762,9 +762,14 @@ export function useIngredients(includeInactive = false): UseQueryResult<Ingredie
   });
 }
 
-export function useCreateIngredient(): UseMutationResult<Ingredient, Error, { name: string; unit?: string }> {
-  const invalidate = useInvalidateOnSuccess(['ingredients']);
+export function useCreateIngredient(): UseMutationResult<Ingredient, Error, { name: string; unit?: string; parGrams?: number }> {
+  const invalidate = useInvalidateOnSuccess(['ingredients', 'stock']);
   return useMutation({ mutationFn: (body) => api.post<Ingredient>('/api/ingredients', body), onSuccess: invalidate });
+}
+
+export function useSetIngredientPar(): UseMutationResult<Ingredient, Error, { id: number; parGrams: number }> {
+  const invalidate = useInvalidateOnSuccess(['ingredients', 'stock', 'overview']);
+  return useMutation({ mutationFn: ({ id, parGrams }) => api.patch<Ingredient>(`/api/ingredients/${id}/par`, { parGrams }), onSuccess: invalidate });
 }
 
 export function useRenameIngredient(): UseMutationResult<Ingredient, Error, { id: number; name: string }> {

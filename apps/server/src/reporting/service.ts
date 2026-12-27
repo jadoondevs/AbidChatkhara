@@ -3,7 +3,7 @@ import type { Kysely } from 'kysely';
 import { listConsumptionRecords, type ConsumptionRecordSummary } from '../consumption/service.js';
 import { riderPayoutTotals, type RiderPayoutLine } from '../delivery/service.js';
 import { waiterPayoutTotals, type WaiterPayoutLine } from '../gratuity/service.js';
-import { stockValuation } from '../inventory/service.js';
+import { stockOnHand, stockValuation } from '../inventory/service.js';
 import { getActiveItemOwnership } from '../partners/service.js';
 import { purchaseReport } from '../purchases/service.js';
 import { salaryReport } from '../salaries/service.js';
@@ -822,6 +822,8 @@ export interface OwnerOverview {
   /** Sales less expenses — may be negative (shown as a loss). */
   readonly netMinor: Paisa;
   readonly stockValueMinor: Paisa;
+  /** How many ingredients are at or below their reorder threshold now. */
+  readonly lowStockCount: number;
   readonly paymentMethodBreakdown: readonly PaymentMethodBreakdownLine[];
 }
 
@@ -843,6 +845,7 @@ export async function ownerOverview(db: Kysely<Database>, month: string): Promis
   const salaries = await salaryReport(db, range);
   const utilities = await utilityReport(db, { month });
   const stock = await stockValuation(db);
+  const lowStockCount = (await stockOnHand(db)).filter((l) => l.low).length;
 
   const expensesMinor = sum([purchases.totalMinor, salaries.totalMinor, utilities.totalMinor]);
 
@@ -858,6 +861,7 @@ export async function ownerOverview(db: Kysely<Database>, month: string): Promis
     expensesMinor,
     netMinor: sub(sales.customerSalesMinor, expensesMinor),
     stockValueMinor: stock.totalMinor,
+    lowStockCount,
     paymentMethodBreakdown: sales.paymentMethodBreakdown,
   };
 }

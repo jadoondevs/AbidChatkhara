@@ -80,6 +80,7 @@ export function StockScreen(): JSX.Element {
   const adjustments = useStockAdjustmentReport(range);
 
   const managed = onHand.data?.find((l) => l.ingredientId === manageId) ?? null;
+  const lowLines = (onHand.data ?? []).filter((l) => l.low);
 
   return (
     <div className="col">
@@ -91,6 +92,37 @@ export function StockScreen(): JSX.Element {
         Stock rises when a <Link to="/expenses?tab=purchases">purchase</Link> records what it brought in. Define what the kitchen buys under{' '}
         <Link to="/config/ingredients">Ingredients</Link> and the recipes under <Link to="/config/recipes">Recipe book</Link>.
       </p>
+
+      {lowLines.length > 0 && (
+        <div className="card col" style={{ borderColor: 'var(--danger)' }}>
+          <h3 style={{ margin: 0 }}>
+            Running low <span className="pill warn">{lowLines.length}</span>
+          </h3>
+          <p className="muted" style={{ marginTop: 0 }}>
+            At or below the reorder level set under <Link to="/config/ingredients">Ingredients</Link>. A prompt to buy — nothing is blocked.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th className="num">On hand</th>
+                <th className="num">Reorder at</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lowLines.map((line) => (
+                <tr key={line.ingredientId}>
+                  <td>{line.ingredientName}</td>
+                  <td className="num">
+                    <span className="pill warn">{formatGrams(line.grams)}</span>
+                  </td>
+                  <td className="num">{formatGrams(line.parGrams)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', alignItems: 'start' }}>
         {/* Stock on hand */}
@@ -120,6 +152,7 @@ export function StockScreen(): JSX.Element {
                     <tr key={line.ingredientId}>
                       <td>
                         {line.ingredientName}
+                        {line.low && <span className="pill warn" style={{ marginLeft: 8 }} title={`Reorder at ${formatGrams(line.parGrams)}`}>Low</span>}
                         {!line.active && <span className="pill" style={{ marginLeft: 8 }}>Retired</span>}
                       </td>
                       <td className="num">

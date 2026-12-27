@@ -1,8 +1,19 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useCreateIngredient, useDeleteIngredient, useIngredients, useRenameIngredient, useSetIngredientActive } from '../api/hooks.js';
+import { useCreateIngredient, useDeleteIngredient, useIngredients, useRenameIngredient, useSetIngredientActive, useSetIngredientPar } from '../api/hooks.js';
 import type { Ingredient } from '../api/types.js';
 import { ErrorBanner, Loading } from '../components/ui.tsx';
+import { formatGrams } from './PurchasesScreen.tsx';
+
+/** Grams from a quantity string + unit, or null when not a valid amount.
+ * An empty string is treated as 0 (alert off). */
+function parsePar(qty: string, unit: 'kg' | 'g'): number | null {
+  if (qty.trim() === '') return 0;
+  if (!/^\d*\.?\d+$/.test(qty)) return null;
+  const n = Number(qty);
+  if (n < 0) return null;
+  return unit === 'kg' ? Math.round(n * 1000) : Math.round(n);
+}
 
 /**
  * The ingredients the restaurant buys and consumes — granular, as the
@@ -27,7 +38,7 @@ export function IngredientsConfigScreen(): JSX.Element {
       </div>
       <p className="muted" style={{ marginTop: 0 }}>
         What the kitchen buys and cooks with, tracked in grams. These feed the <Link to="/config/recipes">recipe book</Link>, where you say how
-        many grams of each a dish uses.
+        many grams of each a dish uses. Set a <strong>reorder level</strong> to be warned on the <Link to="/inventory">Stock</Link> page when one runs low.
       </p>
       <ErrorBanner error={create.error} />
 
@@ -54,9 +65,15 @@ export function IngredientsConfigScreen(): JSX.Element {
 function IngredientRow({ ingredient }: { ingredient: Ingredient }): JSX.Element {
   const rename = useRenameIngredient();
   const setActive = useSetIngredientActive();
+  const setPar = useSetIngredientPar();
   const remove = useDeleteIngredient();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState(ingredient.name);
+
+  // Reorder level, editable in kg (its natural unit for most ingredients).
+  const [parQty, setParQty] = useState(ingredient.parGrams > 0 ? String(ingredient.parGrams / 1000) : '');
+  const parGrams = parsePar(parQty, 'kg');
+  const parChanged = parGrams !== null && parGrams !== ingredient.parGrams;
 
   return (
     <div className="partner-row">
@@ -64,12 +81,36 @@ function IngredientRow({ ingredient }: { ingredient: Ingredient }): JSX.Element 
         {renaming ? (
           <input autoFocus value={draftName} onChange={(event) => setDraftName(event.target.value)} style={{ flex: 1 }} />
         ) : (
-          <span style={{ flex: 1 }}>{ingredient.name}</span>
+          <span style={{ flex: 1 }}>
+            {ingredient.name}
+            {ingredient.parGrams > 0 && <span className="muted" style={{ marginLeft: 8, fontSize: '0.85rem' }}>reorder at {formatGrams(ingredient.parGrams)}</span>}
+          </span>
         )}
         {!ingredient.active && <span className="pill">Retired</span>}
       </div>
 
-      <ErrorBanner error={rename.error ?? setActive.error ?? remove.error} />
+      <ErrorBanner error={rename.error ?? setActive.error ?? setPar.error ?? remove.error} />
+
+      {/* Reorder level (par) in kg; blank or 0 turns the alert off. */}
+      <div className="row" style={{ alignItems: 'flex-end', gap: 6 }}>
+        <div style={{ width: 160 }}>
+          <label htmlFor={`par-${ingredient.id}`} style={{ fontSize: '0.85rem' }}>Reorder level (kg)</label>
+          <input
+            id={`par-${ingredient.id}`}
+            inputMode="decimal"
+            placeholder="off"
+            value={parQty}
+            onChange={(event) => setParQty(event.target.value.replace(/[^\d.]/g, ''))}
+          />
+        </div>
+        <button
+          className="ghost"
+          disabled={!parChanged || setPar.isPending}
+          onClick={() => parGrams !== null && setPar.mutate({ id: ingredient.id, parGrams })}
+        >
+          Save level
+        </button>
+      </div>
 
       {renaming ? (
         <div className="row">

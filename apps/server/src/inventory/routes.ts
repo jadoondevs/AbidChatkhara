@@ -14,6 +14,7 @@ import {
   removeRecipeComponent,
   renameIngredient,
   setIngredientActive,
+  setIngredientPar,
   setRecipeComponent,
   recordStockAdjustment,
   recordStockCount,
@@ -33,6 +34,7 @@ const ingredientSchema = z.object({
   active: z.boolean(),
   sortOrder: z.number().int(),
   createdAt: z.string(),
+  parGrams: z.number().int(),
 });
 
 const recipeComponentSchema = z.object({
@@ -51,6 +53,8 @@ const stockOnHandSchema = z.object({
   unit: z.string(),
   active: z.boolean(),
   grams: z.number().int(),
+  parGrams: z.number().int(),
+  low: z.boolean(),
 });
 
 const stockIntakeReportSchema = z.object({
@@ -128,7 +132,7 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
 
   app.post(
     '/api/ingredients',
-    { schema: { body: z.object({ name: z.string().min(1), unit: z.string().max(16).optional() }), response: { 201: ingredientSchema } } },
+    { schema: { body: z.object({ name: z.string().min(1), unit: z.string().max(16).optional(), parGrams: z.number().int().nonnegative().optional() }), response: { 201: ingredientSchema } } },
     async (request, reply) => {
       const actor = requireRole(request, reply, 'manager');
       reply.code(201);
@@ -151,6 +155,15 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
     async (request, reply) => {
       const actor = requireRole(request, reply, 'manager');
       return setIngredientActive(db, request.params.id, request.body.active, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.patch(
+    '/api/ingredients/:id/par',
+    { schema: { params: z.object({ id: z.coerce.number().int() }), body: z.object({ parGrams: z.number().int().nonnegative() }), response: { 200: ingredientSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return setIngredientPar(db, request.params.id, request.body.parGrams, { actorId: actor.userId, terminalId: actor.terminalId });
     },
   );
 

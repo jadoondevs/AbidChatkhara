@@ -26,6 +26,8 @@ export interface IngredientSummary {
   readonly active: boolean;
   readonly sortOrder: number;
   readonly createdAt: string;
+  /** Reorder threshold in grams; 0 means no low-stock alert. */
+  readonly parGrams: number;
 }
 
 interface IngredientRow {
@@ -35,25 +37,27 @@ interface IngredientRow {
   active: number;
   sort_order: number;
   created_at: string;
+  par_grams: number;
 }
 
 function toIngredientSummary(row: IngredientRow): IngredientSummary {
-  return { id: row.id, name: row.name, unit: row.unit, active: row.active === 1, sortOrder: row.sort_order, createdAt: row.created_at };
+  return { id: row.id, name: row.name, unit: row.unit, active: row.active === 1, sortOrder: row.sort_order, createdAt: row.created_at, parGrams: row.par_grams };
 }
 
 export async function createIngredient(
   db: Kysely<Database>,
-  input: { name: string; unit?: string | undefined; sortOrder?: number | undefined },
+  input: { name: string; unit?: string | undefined; sortOrder?: number | undefined; parGrams?: number | undefined },
   actor: ActorContext,
 ): Promise<IngredientSummary> {
   if (!input.name.trim()) throw new Error('an ingredient needs a name');
+  if (input.parGrams !== undefined && (!Number.isInteger(input.parGrams) || input.parGrams < 0)) throw new Error('a par level cannot be negative');
   const unit = input.unit?.trim() ? input.unit.trim() : 'g';
   const now = new Date().toISOString();
   const max = await db.selectFrom('ingredient').select(db.fn.max('sort_order').as('max')).executeTakeFirst();
   const sortOrder = input.sortOrder ?? (max?.max ?? 0) + 1;
   const row = await db
     .insertInto('ingredient')
-    .values({ name: input.name.trim(), unit, active: 1, sort_order: sortOrder, created_at: now })
+    .values({ name: input.name.trim(), unit, active: 1, sort_order: sortOrder, created_at: now, par_grams: input.parGrams ?? 0 })
     .returningAll()
     .executeTakeFirstOrThrow();
   const summary = toIngredientSummary(row);
@@ -100,6 +104,25 @@ export async function setIngredientActive(db: Kysely<Database>, id: number, acti
     actorId: actor.actorId,
     terminalId: actor.terminalId,
     action: active ? 'ingredient.reactivate' : 'ingredient.deactivate',
+    entity: 'ingredient',
+    entityId: id,
+    before: toIngredientSummary(before),
+    after: toIngredientSummary(after),
+  });
+  return toIngredientSummary(after);
+}
+
+/** Set an ingredient's reorder threshold (par level) in grams; 0 turns the
+ * low-stock alert off. */
+export async function setIngredientPar(db: Kysely<Database>, id: number, parGrams: number, actor: ActorContext): Promise<IngredientSummary> {
+  if (!Number.isInteger(parGrams) || parGrams < 0) throw new Error('a par level cannot be negative');
+  const before = await db.selectFrom('ingredient').selectAll().where('id', '=', id).executeTakeFirst();
+  if (!before) throw new Error(`ingredient ${id} not found`);
+  const after = await db.updateTable('ingredient').set({ par_grams: parGrams }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
+  await recordAudit(db, {
+    actorId: actor.actorId,
+    terminalId: actor.terminalId,
+    action: 'ingredient.set_par',
     entity: 'ingredient',
     entityId: id,
     before: toIngredientSummary(before),
@@ -453,6 +476,10 @@ export interface StockOnHandLine {
   readonly unit: string;
   readonly active: boolean;
   readonly grams: number;
+  /** Reorder threshold in grams; 0 means no alert is set. */
+  readonly parGrams: number;
+  /** True when a par level is set (>0) and stock has fallen to or below it. */
+  readonly low: boolean;
 }
 
 export async function stockOnHand(db: Kysely<Database>): Promise<StockOnHandLine[]> {
@@ -464,19 +491,26 @@ export async function stockOnHand(db: Kysely<Database>): Promise<StockOnHandLine
       'ingredient.name as ingredient_name',
       'ingredient.unit as unit',
       'ingredient.active as active',
+      'ingredient.par_grams as par_grams',
       eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams'),
     ])
-    .groupBy(['ingredient.id', 'ingredient.name', 'ingredient.unit', 'ingredient.active'])
+    .groupBy(['ingredient.id', 'ingredient.name', 'ingredient.unit', 'ingredient.active', 'ingredient.par_grams'])
     .orderBy('ingredient.sort_order', 'asc')
     .orderBy('ingredient.name', 'asc')
     .execute();
-  return rows.map((row) => ({
-    ingredientId: row.ingredient_id,
-    ingredientName: row.ingredient_name,
-    unit: row.unit,
-    active: row.active === 1,
-    grams: Number(row.grams),
-  }));
+  return rows.map((row) => {
+    const grams = Number(row.grams);
+    const parGrams = Number(row.par_grams);
+    return {
+      ingredientId: row.ingredient_id,
+      ingredientName: row.ingredient_name,
+      unit: row.unit,
+      active: row.active === 1,
+      grams,
+      parGrams,
+      low: parGrams > 0 && grams <= parGrams,
+    };
+  });
 }
 
 /**

@@ -63,6 +63,17 @@ export function DashboardScreen(): JSX.Element {
             <Tile title="Stock value now" to="/inventory" minor={data.stockValueMinor} hint="at average cost" />
           </div>
 
+          {data.lowStockCount > 0 && (
+            <Link to="/inventory" style={{ textDecoration: 'none' }}>
+              <div className="card row" style={{ alignItems: 'center', gap: 10, borderColor: 'var(--danger)' }}>
+                <span className="pill warn">{data.lowStockCount}</span>
+                <span>
+                  {data.lowStockCount === 1 ? 'ingredient is' : 'ingredients are'} running low — tap to see what to buy.
+                </span>
+              </div>
+            </Link>
+          )}
+
           {/* Expense breakdown */}
           <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', alignItems: 'start' }}>
             <div className="card col">
