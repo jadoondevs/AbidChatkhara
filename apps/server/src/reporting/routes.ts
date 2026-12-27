@@ -12,6 +12,7 @@ import {
   consumptionReport,
   dailySalesReport,
   itemMixReport,
+  ownerOverview,
   partnerItemBills,
   partnerStatement,
   voidAndDiscountReport,
@@ -80,6 +81,16 @@ export const reportingRoutes: FastifyPluginAsync<ReportingPluginOptions> = async
     const report = await dailySalesReport(db, { ...request.query, ...resolveDateRange(request.query) });
     return sendReport(reply, request.query.format, report);
   });
+
+  // The owner's monthly P&L overview — one month at a glance.
+  app.get(
+    '/api/reports/overview',
+    { schema: { querystring: z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }) } },
+    async (request, reply) => {
+      requireRole(request, reply, 'manager');
+      return ownerOverview(db, request.query.month);
+    },
+  );
 
   app.get(
     '/api/reports/partners/:id/statement',

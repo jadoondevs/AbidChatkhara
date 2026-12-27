@@ -3,7 +3,11 @@ import type { Kysely } from 'kysely';
 import { listConsumptionRecords, type ConsumptionRecordSummary } from '../consumption/service.js';
 import { riderPayoutTotals, type RiderPayoutLine } from '../delivery/service.js';
 import { waiterPayoutTotals, type WaiterPayoutLine } from '../gratuity/service.js';
+import { stockValuation } from '../inventory/service.js';
 import { getActiveItemOwnership } from '../partners/service.js';
+import { purchaseReport } from '../purchases/service.js';
+import { salaryReport } from '../salaries/service.js';
+import { utilityReport } from '../utilities/service.js';
 import type { Database } from '../platform/db/types.js';
 
 export interface DateRangeOptions {
@@ -789,4 +793,71 @@ export async function voidAndDiscountReport(db: Kysely<Database>, opts: VoidAndD
     return entries.filter((entry) => entry.orderId !== null && inShift.has(entry.orderId));
   }
   return entries;
+}
+
+// ---------------------------------------------------------------------
+// Owner overview (the dashboard): one month's trading at a glance
+// ---------------------------------------------------------------------
+
+/**
+ * The owner's monthly profit-and-loss at a glance: what the restaurant
+ * earned, what it spent (purchases + wages + utilities), the result, and
+ * the value of the stock on hand right now.
+ *
+ * A month is the natural period for an owner's P&L and the only one in
+ * which utilities — recorded against the month they are FOR — fit cleanly.
+ * Sales, purchases and wages are read over that month's calendar days;
+ * utilities over the billing month itself; stock value is point-in-time.
+ */
+export interface OwnerOverview {
+  readonly month: string;
+  readonly salesMinor: Paisa;
+  readonly grossSalesMinor: Paisa;
+  readonly discountsMinor: Paisa;
+  readonly orderCount: number;
+  readonly purchasesMinor: Paisa;
+  readonly salariesMinor: Paisa;
+  readonly utilitiesMinor: Paisa;
+  readonly expensesMinor: Paisa;
+  /** Sales less expenses — may be negative (shown as a loss). */
+  readonly netMinor: Paisa;
+  readonly stockValueMinor: Paisa;
+  readonly paymentMethodBreakdown: readonly PaymentMethodBreakdownLine[];
+}
+
+/** The ISO instants bounding a YYYY-MM month in local time. */
+function monthRange(month: string): { fromInclusive: string; toExclusive: string } {
+  const [year, mon] = month.split('-').map(Number) as [number, number];
+  return {
+    fromInclusive: new Date(year, mon - 1, 1, 0, 0, 0, 0).toISOString(),
+    toExclusive: new Date(year, mon, 1, 0, 0, 0, 0).toISOString(),
+  };
+}
+
+export async function ownerOverview(db: Kysely<Database>, month: string): Promise<OwnerOverview> {
+  const { fromInclusive, toExclusive } = monthRange(month);
+  const range = { fromInclusive, toExclusive };
+
+  const sales = await dailySalesReport(db, range);
+  const purchases = await purchaseReport(db, range);
+  const salaries = await salaryReport(db, range);
+  const utilities = await utilityReport(db, { month });
+  const stock = await stockValuation(db);
+
+  const expensesMinor = sum([purchases.totalMinor, salaries.totalMinor, utilities.totalMinor]);
+
+  return {
+    month,
+    salesMinor: sales.customerSalesMinor,
+    grossSalesMinor: sales.grossSalesMinor,
+    discountsMinor: sales.discountsMinor,
+    orderCount: sales.orderCount,
+    purchasesMinor: purchases.totalMinor,
+    salariesMinor: salaries.totalMinor,
+    utilitiesMinor: utilities.totalMinor,
+    expensesMinor,
+    netMinor: sub(sales.customerSalesMinor, expensesMinor),
+    stockValueMinor: stock.totalMinor,
+    paymentMethodBreakdown: sales.paymentMethodBreakdown,
+  };
 }

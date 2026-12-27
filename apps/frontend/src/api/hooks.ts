@@ -16,6 +16,7 @@ import type {
   StockConsumptionReport,
   StockAdjustmentReport,
   StockValuation,
+  OwnerOverview,
   StockMovementEntry,
   ManualStockResult,
   FloorBoard,
@@ -831,6 +832,13 @@ export function useStockAdjustmentReport(params: DateRange): UseQueryResult<Stoc
   return useQuery({
     queryKey: ['stock-adjustments', params],
     queryFn: () => api.get<StockAdjustmentReport>(`/api/reports/stock-adjustments${query({ ...params })}`),
+  });
+}
+
+export function useOwnerOverview(month: string): UseQueryResult<OwnerOverview> {
+  return useQuery({
+    queryKey: ['overview', month],
+    queryFn: () => api.get<OwnerOverview>(`/api/reports/overview${query({ month })}`),
   });
 }
 

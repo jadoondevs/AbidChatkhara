@@ -585,6 +585,22 @@ export interface StockValuation {
   byIngredient: StockValuationLine[];
 }
 
+/** The owner's monthly profit-and-loss at a glance. */
+export interface OwnerOverview {
+  month: string;
+  salesMinor: Paisa;
+  grossSalesMinor: Paisa;
+  discountsMinor: Paisa;
+  orderCount: number;
+  purchasesMinor: Paisa;
+  salariesMinor: Paisa;
+  utilitiesMinor: Paisa;
+  expensesMinor: Paisa;
+  netMinor: Paisa;
+  stockValueMinor: Paisa;
+  paymentMethodBreakdown: { paymentMethodId: number; paymentMethodName: string; totalMinor: Paisa }[];
+}
+
 export interface PurchaseGroupLine {
   id: number;
   name: string;
