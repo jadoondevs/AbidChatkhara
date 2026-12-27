@@ -2,7 +2,6 @@ import { paisa } from '@pos/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createUser } from '../identity/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
-import { createPurchase } from '../purchases/service.js';
 import {
   createIngredient,
   ingredientGramsOnHand,
@@ -10,6 +9,7 @@ import {
   ingredientPriceTrends,
   recordStockAdjustment,
   recordStockCount,
+  recordStockReceipt,
   recordWastage,
   reorderSuggestions,
   setIngredientPar,
@@ -74,16 +74,17 @@ describe('manual stock moves', () => {
     await expect(recordStockAdjustment(ctx.db, { ingredientId: chicken.id, grams: 0 }, actor)).rejects.toThrow(/non-zero/);
   });
 
-  it('the ledger shows every reason newest-first, purchases included', async () => {
+  it('the ledger shows every reason newest-first, receipts included', async () => {
     const { actor, chicken } = await setup();
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 1000, costMinor: paisa(300_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 1000, costMinor: paisa(300_00) }, actor);
     await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 100 }, actor);
 
     const ledger = await stockLedger(ctx.db, chicken.id);
     expect(ledger.map((m) => m.reason)).toEqual(['wastage', 'purchase']);
     expect(ledger[0]!.grams).toBe(-100);
     expect(ledger[1]!.grams).toBe(1000);
-    expect(ledger[1]!.refType).toBe('purchase');
+    // A receipt is an inventory-side manual move (it carries a cost).
+    expect(ledger[1]!.refType).toBe('manual');
   });
 
   it('the wastage/adjustments report splits wastage from net adjustments', async () => {
@@ -103,8 +104,8 @@ describe('manual stock moves', () => {
     const { actor, chicken } = await setup();
     // Two buys at different rates: 2kg @ Rs 600 (300/kg) and 2kg @ Rs 800
     // (400/kg) → 4kg cost Rs 1400 → avg Rs 350/kg.
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(600_00) }] }, actor);
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(800_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 2000, costMinor: paisa(600_00) }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 2000, costMinor: paisa(800_00) }, actor);
     // Use 1kg (recipe/consumption would do this; here a wastage is enough).
     await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 1000 }, actor);
 
@@ -156,7 +157,7 @@ describe('manual stock moves', () => {
   it('values count shrinkage, wastage and adjustments at average cost', async () => {
     const { actor, chicken } = await setup();
     // Buy 10kg for Rs 1000 → Rs 100/kg → Rs 0.10/g.
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }, actor);
 
     // Waste 500g → −Rs 50. A physical count finds 9000g where the books
     // expect 9500g → a 500g shrinkage → −Rs 50.
@@ -187,7 +188,7 @@ describe('manual stock moves', () => {
   it('suggests buying up to par for ingredients at or below it, valued at cost', async () => {
     const { actor, chicken } = await setup();
     // Buy 10kg for Rs 1000 → Rs 100/kg. Par at 8kg.
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }, actor);
     await setIngredientPar(ctx.db, chicken.id, 8000, actor);
 
     // 10kg on hand, above the 8kg par → not on the list.
@@ -209,15 +210,15 @@ describe('manual stock moves', () => {
 
   it('does not suggest reorder for an ingredient with no par set', async () => {
     const { actor, chicken } = await setup();
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 100, costMinor: paisa(10_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 100, costMinor: paisa(10_00) }, actor);
     expect((await reorderSuggestions(ctx.db)).byIngredient).toHaveLength(0);
   });
 
   it('tracks each buy price per kg and the trend between the last two', async () => {
     const { actor, chicken } = await setup();
     // Two buys: 5kg for Rs 500 (Rs 100/kg), then 5kg for Rs 600 (Rs 120/kg).
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 5000, costMinor: paisa(500_00) }] }, actor);
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 5000, costMinor: paisa(600_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 5000, costMinor: paisa(500_00) }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 5000, costMinor: paisa(600_00) }, actor);
 
     const history = await ingredientPriceHistory(ctx.db, chicken.id);
     expect(history).toHaveLength(2);
@@ -234,7 +235,7 @@ describe('manual stock moves', () => {
 
   it('shows a single buy with no change percentage', async () => {
     const { actor, chicken } = await setup();
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 1000, costMinor: paisa(100_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 1000, costMinor: paisa(100_00) }, actor);
     const line = (await ingredientPriceTrends(ctx.db)).find((l) => l.ingredientId === chicken.id)!;
     expect(line.previousCostPerKgMinor).toBeNull();
     expect(line.changePct).toBeNull();
@@ -242,7 +243,7 @@ describe('manual stock moves', () => {
 
   it('respects the date range', async () => {
     const { actor, chicken } = await setup();
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }, actor);
     await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 500 }, actor);
     // A window before any wastage sees nothing.
     const empty = await stockVarianceReport(ctx.db, { toExclusive: '2000-01-01T00:00:00.000Z' });

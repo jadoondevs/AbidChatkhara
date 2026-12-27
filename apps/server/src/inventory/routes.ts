@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../identity/require-auth.js';
+import { paisaSchema } from '@pos/shared';
 import { dateFilterSchema, resolveDateRange } from '../platform/date-range.js';
 import type { Database } from '../platform/db/types.js';
 import {
@@ -22,6 +23,7 @@ import {
   ingredientPriceTrends,
   recordStockAdjustment,
   recordStockCount,
+  recordStockReceipt,
   recordWastage,
   stockAdjustmentReport,
   stockVarianceReport,
@@ -324,6 +326,15 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
     async (request, reply) => {
       const actor = requireRole(request, reply, 'manager');
       return recordStockCount(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
+    },
+  );
+
+  app.post(
+    '/api/stock/receive',
+    { schema: { body: z.object({ ingredientId: z.number().int(), grams: z.number().int().positive(), costMinor: paisaSchema, note: z.string().max(200).optional() }), response: { 200: manualStockResultSchema } } },
+    async (request, reply) => {
+      const actor = requireRole(request, reply, 'manager');
+      return recordStockReceipt(db, request.body, { actorId: actor.userId, terminalId: actor.terminalId });
     },
   );
 

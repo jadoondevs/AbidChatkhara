@@ -3,8 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createCategory, createItem, setItemPrice } from '../catalog/service.js';
 import { createUser } from '../identity/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
-import { createPurchase } from '../purchases/service.js';
-import { createIngredient, recipeCostingReport, setRecipeComponent } from './service.js';
+import { createIngredient, recipeCostingReport, recordStockReceipt, setRecipeComponent } from './service.js';
 
 /**
  * Inventory phase 6: recipe costing — what each dish costs to make from its
@@ -25,9 +24,9 @@ describe('recipe costing', () => {
     const chicken = await createIngredient(ctx.db, { name: 'Chicken' }, actor);
     const rice = await createIngredient(ctx.db, { name: 'Rice' }, actor);
     // Chicken: 2kg cost Rs 1000 → Rs 500/kg → Rs 0.50/g.
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 2000, costMinor: paisa(1000_00) }, actor);
     // Rice: 5kg cost Rs 1000 → Rs 200/kg → Rs 0.20/g.
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: rice.id, grams: 5000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: rice.id, grams: 5000, costMinor: paisa(1000_00) }, actor);
 
     const cat = await createCategory(ctx.db, { name: 'Rice dishes' }, actor);
     const biryani = await createItem(ctx.db, { categoryId: cat.id, name: 'Chicken Biryani' }, actor);

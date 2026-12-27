@@ -25,15 +25,13 @@ export interface PurchaseSourceTable {
 }
 
 /** One purchase: one partner, one category, one amount. A correction is a
- * void (voided = 1), never an edit. */
+ * void (voided = 1), never an edit. A purchase is a pure money-out expense
+ * record — it does not touch stock or inventory. */
 export interface PurchaseTable {
   id: Generated<number>;
   shift_id: number | null;
-  /** Nullable since the ingredient-first rework (0032): new purchases carry
-   * no partner; historic rows keep theirs. */
-  partner_id: number | null;
-  /** Nullable since 0032, same reason as partner_id. */
-  purchase_category_id: number | null;
+  partner_id: number;
+  purchase_category_id: number;
   description: string | null;
   amount_minor: Paisa;
   payment_source_id: number | null;

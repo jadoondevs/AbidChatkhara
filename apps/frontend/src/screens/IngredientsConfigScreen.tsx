@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useCreateIngredient, useDeleteIngredient, useIngredients, useRenameIngredient, useSetIngredientActive, useSetIngredientPar } from '../api/hooks.js';
 import type { Ingredient } from '../api/types.js';
 import { ErrorBanner, Loading } from '../components/ui.tsx';
-import { formatGrams } from './PurchasesScreen.tsx';
+import { formatGrams } from '../components/grams.ts';
 
 /** Grams from a quantity string + unit, or null when not a valid amount.
  * An empty string is treated as 0 (alert off). */

@@ -7,8 +7,7 @@ import { createUser } from '../identity/service.js';
 import { addLine, billOrder, createOrder } from '../ordering/service.js';
 import { createPartner, setItemOwnership } from '../partners/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
-import { createPurchase, createPurchaseCategory } from '../purchases/service.js';
-import { createIngredient, setRecipeComponent, stockConsumptionReport, stockOnHand } from './service.js';
+import { createIngredient, recordStockReceipt, setRecipeComponent, stockConsumptionReport, stockOnHand } from './service.js';
 
 /**
  * Inventory phase 3: a paid bill deducts the stock its recipes consumed,
@@ -39,13 +38,8 @@ describe('stock consumption on paid bills', () => {
     const chicken = await createIngredient(ctx.db, { name: 'Biryani chicken' }, actor);
     await setRecipeComponent(ctx.db, { itemId: biryani.id, ingredientId: chicken.id, grams: 250 }, actor);
 
-    // Start with stock from a purchase: 15 kg chicken.
-    const purchaseCategory = await createPurchaseCategory(ctx.db, { name: 'Meat' }, actor);
-    await createPurchase(
-      ctx.db,
-      { partnerId: partner.id, categoryId: purchaseCategory.id, amountMinor: paisa(18000_00), stockLines: [{ ingredientId: chicken.id, grams: 15000, costMinor: paisa(18000_00) }] },
-      actor,
-    );
+    // Start with stock received on the inventory side: 15 kg chicken, Rs 18000.
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 15000, costMinor: paisa(18000_00) }, actor);
 
     return { actor, biryani, chicken, cash, partner };
   }

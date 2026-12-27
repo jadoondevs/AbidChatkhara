@@ -3,8 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createPaymentMethod, recordPayment } from '../billing/service.js';
 import { createCategory, createItem, setItemPrice } from '../catalog/service.js';
 import { createUser } from '../identity/service.js';
-import { createIngredient, setRecipeComponent } from '../inventory/service.js';
-import { createPurchase } from '../purchases/service.js';
+import { createIngredient, recordStockReceipt, setRecipeComponent } from '../inventory/service.js';
 import { addLine, billOrder, createOrder } from '../ordering/service.js';
 import { createPartner, setItemOwnership } from '../partners/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
@@ -36,7 +35,7 @@ describe('menuEngineeringReport', () => {
 
     // One ingredient at a known cost: 10kg for Rs 1000 → Rs 0.10/g.
     const base = await createIngredient(ctx.db, { name: 'Base' }, actor);
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: base.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await recordStockReceipt(ctx.db, { ingredientId: base.id, grams: 10000, costMinor: paisa(1000_00) }, actor);
 
     const cat = await createCategory(ctx.db, { name: 'Mains' }, actor);
     const owner = await createPartner(ctx.db, 'Owner', actor);

@@ -458,15 +458,16 @@ export interface PurchaseSource {
   createdAt: string;
 }
 
+/** One purchase: a pure money-out expense record (partner + category +
+ * amount). It does not touch stock or inventory. A correction is a void,
+ * never an edit. */
 export interface Purchase {
   id: number;
   shiftId: number | null;
-  /** Null on purchases recorded since the ingredient-first rework; set on
-   * historic purchases. */
-  partnerId: number | null;
-  partnerName: string | null;
-  categoryId: number | null;
-  categoryName: string | null;
+  partnerId: number;
+  partnerName: string;
+  categoryId: number;
+  categoryName: string;
   description: string | null;
   amountMinor: Paisa;
   sourceId: number | null;
@@ -481,26 +482,6 @@ export interface Purchase {
   voidedByName: string | null;
   voidedAt: string | null;
   voidReason: string | null;
-  /** Stock this purchase brought in: ingredient + grams + its cost. Empty
-   * for a money-only purchase. */
-  stockLines: PurchaseStockLine[];
-  /** The non-stock lines on this purchase (gas, packaging, …). */
-  otherLines: PurchaseOtherLine[];
-}
-
-/** One ingredient's intake on a purchase. */
-export interface PurchaseStockLine {
-  ingredientId: number;
-  ingredientName: string;
-  grams: number;
-  costMinor: Paisa;
-}
-
-/** A non-stock line on a purchase: a named spend with an amount. */
-export interface PurchaseOtherLine {
-  id: number;
-  description: string;
-  amountMinor: Paisa;
 }
 
 /** An ingredient's current stock on hand, in grams (net of all movements). */

@@ -1,9 +1,10 @@
-import { format } from '@pos/shared';
+import { format, paisa, type Paisa } from '@pos/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   useRecordStockAdjustment,
   useRecordStockCount,
+  useRecordStockReceipt,
   useRecordWastage,
   useStockConsumptionReport,
   useStockIntakeReport,
@@ -15,8 +16,8 @@ import {
   type DateRange,
 } from '../api/hooks.js';
 import type { StockOnHandLine } from '../api/types.js';
-import { ErrorBanner, Loading, Money } from '../components/ui.tsx';
-import { formatGrams } from './PurchasesScreen.tsx';
+import { ErrorBanner, Loading, Money, MoneyInput } from '../components/ui.tsx';
+import { formatGrams } from '../components/grams.ts';
 
 function localDay(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -40,9 +41,9 @@ function parseGrams(qty: string, unit: 'kg' | 'g'): number | null {
 function reasonLabel(reason: string): string {
   switch (reason) {
     case 'purchase':
-      return 'Purchase';
+      return 'Received';
     case 'purchase_void':
-      return 'Purchase voided';
+      return 'Receipt reversed';
     case 'consumption':
       return 'Sold (recipe)';
     case 'consumption_void':
@@ -367,8 +368,12 @@ function StockManagePanel({ line }: { line: StockOnHandLine }): JSX.Element {
   const count = useRecordStockCount();
   const wastage = useRecordWastage();
   const adjust = useRecordStockAdjustment();
+  const receive = useRecordStockReceipt();
   const ledger = useStockLedger(line.ingredientId);
 
+  const [recvQty, setRecvQty] = useState('');
+  const [recvUnit, setRecvUnit] = useState<'kg' | 'g'>('kg');
+  const [recvCost, setRecvCost] = useState<Paisa>(paisa(0));
   const [countQty, setCountQty] = useState('');
   const [countUnit, setCountUnit] = useState<'kg' | 'g'>('kg');
   const [wasteQty, setWasteQty] = useState('');
@@ -378,19 +383,22 @@ function StockManagePanel({ line }: { line: StockOnHandLine }): JSX.Element {
   const [adjDir, setAdjDir] = useState<'add' | 'remove'>('remove');
   const [note, setNote] = useState('');
 
+  const recvGrams = parseGrams(recvQty, recvUnit);
   const countGrams = parseGrams(countQty, countUnit) ?? (countQty.trim() === '0' ? 0 : null);
   const wasteGrams = parseGrams(wasteQty, wasteUnit);
   const adjGrams = parseGrams(adjQty, adjUnit);
 
   const trimmedNote = () => (note.trim() ? { note: note.trim() } : {});
   const clear = () => {
+    setRecvQty('');
+    setRecvCost(paisa(0));
     setCountQty('');
     setWasteQty('');
     setAdjQty('');
     setNote('');
   };
 
-  const anyError = count.error ?? wastage.error ?? adjust.error;
+  const anyError = receive.error ?? count.error ?? wastage.error ?? adjust.error;
 
   return (
     <div className="card col">
@@ -400,7 +408,32 @@ function StockManagePanel({ line }: { line: StockOnHandLine }): JSX.Element {
       </div>
       <ErrorBanner error={anyError} />
 
-      <div className="grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', gap: 12, alignItems: 'start' }}>
+      <div className="grid" style={{ gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 12, alignItems: 'start' }}>
+        {/* Receive stock (with cost) */}
+        <div className="col" style={{ gap: 6 }}>
+          <label style={{ marginBottom: 0 }}>Receive stock</label>
+          <p className="muted" style={{ margin: 0 }}>Bought-in stock: how much came in and what it cost.</p>
+          <div className="row" style={{ gap: 6 }}>
+            <input aria-label="Received quantity" inputMode="decimal" placeholder="Qty" value={recvQty} onChange={(e) => setRecvQty(e.target.value.replace(/[^\d.]/g, ''))} />
+            <select aria-label="Received unit" value={recvUnit} onChange={(e) => setRecvUnit(e.target.value as 'kg' | 'g')}>
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+            </select>
+          </div>
+          <label htmlFor={`recv-cost-${line.ingredientId}`} style={{ marginBottom: 0, fontSize: '0.85rem' }}>Cost paid</label>
+          <MoneyInput id={`recv-cost-${line.ingredientId}`} valueMinor={recvCost} onChange={setRecvCost} />
+          <button
+            className="ghost"
+            disabled={recvGrams === null || receive.isPending}
+            onClick={() =>
+              recvGrams !== null &&
+              receive.mutate({ ingredientId: line.ingredientId, grams: recvGrams, costMinor: recvCost, ...trimmedNote() }, { onSuccess: clear })
+            }
+          >
+            Receive stock
+          </button>
+        </div>
+
         {/* Count / opening balance */}
         <div className="col" style={{ gap: 6 }}>
           <label style={{ marginBottom: 0 }}>Set count (opening / stock-take)</label>

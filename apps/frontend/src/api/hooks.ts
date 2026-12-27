@@ -588,29 +588,17 @@ export function usePurchases(params: PurchaseFilter): UseQueryResult<Purchase[]>
   });
 }
 
-export interface PurchaseStockLineInput {
-  ingredientId: number;
-  grams: number;
-  costMinor: Paisa;
-}
-
-export interface PurchaseOtherLineInput {
-  description: string;
-  amountMinor: Paisa;
-}
-
 export function useCreatePurchase(): UseMutationResult<
   Purchase,
   Error,
-  { sourceId?: number; note?: string; stockLines?: PurchaseStockLineInput[]; otherLines?: PurchaseOtherLineInput[] }
+  { partnerId: number; categoryId: number; amountMinor: Paisa; sourceId?: number; description?: string; note?: string }
 > {
-  // A purchase with stock lines moves stock too, so refresh the stock views.
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake', 'stock-valuation']);
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report']);
   return useMutation({ mutationFn: (vars) => api.post<Purchase>('/api/purchases', vars), onSuccess: invalidate });
 }
 
 export function useVoidPurchase(): UseMutationResult<Purchase, Error, { id: number; reason: string }> {
-  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report', 'stock', 'stock-intake', 'stock-valuation']);
+  const invalidate = useInvalidateOnSuccess(['purchases', 'purchase-report']);
   return useMutation({ mutationFn: ({ id, reason }) => api.post<Purchase>(`/api/purchases/${id}/void`, { reason }), onSuccess: invalidate });
 }
 
@@ -913,6 +901,17 @@ export function useRecordWastage(): UseMutationResult<ManualStockResult, Error, 
 export function useRecordStockAdjustment(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; grams: number; note?: string }> {
   const invalidate = useStockMoveInvalidate();
   return useMutation({ mutationFn: (body) => api.post<ManualStockResult>('/api/stock/adjust', body), onSuccess: invalidate });
+}
+
+/** Receiving stock carries a cost, so it also moves the weighted-average
+ * cost basis: refresh the pricing, costing and margin views on top of the
+ * usual stock ones. */
+export function useRecordStockReceipt(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; grams: number; costMinor: Paisa; note?: string }> {
+  const invalidate = useInvalidateOnSuccess([
+    'stock', 'stock-ledger', 'stock-adjustments', 'stock-variance', 'reorder', 'stock-intake', 'stock-consumption', 'stock-valuation',
+    'ingredient-prices', 'ingredient-price-history', 'recipe-costing', 'report', 'overview',
+  ]);
+  return useMutation({ mutationFn: (body) => api.post<ManualStockResult>('/api/stock/receive', body), onSuccess: invalidate });
 }
 
 export function useItemOwnership(itemId: number | null): UseQueryResult<OwnershipShare[]> {

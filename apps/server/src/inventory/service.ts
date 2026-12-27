@@ -1,4 +1,4 @@
-import { divideBy, mulQty, ratio, sub, sum, type Paisa } from '@pos/shared';
+import { divideBy, isNegative, mulQty, ratio, sub, sum, type Paisa } from '@pos/shared';
 import type { Kysely, Transaction } from 'kysely';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
@@ -515,9 +515,10 @@ export async function stockOnHand(db: Kysely<Database>): Promise<StockOnHandLine
 
 /**
  * "What came in" over a shift or a date range: per ingredient, the grams
- * taken in and the money spent on it, plus the totals. Built from live
- * intake only (reason 'purchase'); a voided purchase's reversal removes its
- * grams and cost, so a fully voided intake nets to zero.
+ * taken in and the money spent on it, plus the totals. Built from stock
+ * received with a cost (reason 'purchase' — now the inventory-side receipt),
+ * net of any historic purchase reversal (reason 'purchase_void'), so a fully
+ * reversed intake nets to zero.
  */
 export interface StockIntakeLine {
   readonly ingredientId: number;
@@ -538,7 +539,7 @@ export async function stockIntakeReport(
   let query = db
     .selectFrom('stock_movement')
     .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
-    .where('stock_movement.ref_type', '=', 'purchase');
+    .where('stock_movement.reason', 'in', ['purchase', 'purchase_void']);
   if (opts.fromInclusive) query = query.where('stock_movement.created_at', '>=', opts.fromInclusive);
   if (opts.toExclusive) query = query.where('stock_movement.created_at', '<', opts.toExclusive);
 
@@ -835,6 +836,49 @@ export async function recordStockAdjustment(
   const ingredient = await requireActiveIngredient(db, input.ingredientId);
   const note = input.note?.trim() ? input.note.trim() : null;
   return insertManualMovement(db, { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: input.grams, reason: 'adjustment', note }, actor);
+}
+
+/**
+ * Receive stock with its cost — the inventory-side intake that replaces the
+ * old purchase→stock coupling. The operator records how many grams came in
+ * and what they paid; a single append-only movement (reason 'purchase',
+ * ref_type 'manual', carrying cost_minor) raises on-hand and feeds the
+ * weighted-average cost basis behind valuation, costing and price history.
+ * Purchases are now a pure expense record and no longer touch stock.
+ */
+export async function recordStockReceipt(
+  db: Kysely<Database>,
+  input: { ingredientId: number; grams: number; costMinor: Paisa; note?: string | undefined },
+  actor: StockActor,
+): Promise<ManualStockResult> {
+  if (!Number.isInteger(input.grams) || input.grams <= 0) throw new Error('a stock receipt must be more than zero grams');
+  if (isNegative(input.costMinor)) throw new Error('a stock receipt cost cannot be negative');
+  const ingredient = await requireActiveIngredient(db, input.ingredientId);
+  const note = input.note?.trim() ? input.note.trim() : null;
+  const now = new Date().toISOString();
+  await db
+    .insertInto('stock_movement')
+    .values({
+      ingredient_id: ingredient.id,
+      grams: input.grams,
+      cost_minor: input.costMinor,
+      reason: 'purchase',
+      ref_type: 'manual',
+      ref_id: null,
+      note,
+      created_by: actor.actorId,
+      created_at: now,
+    })
+    .execute();
+  await recordAudit(db, {
+    actorId: actor.actorId,
+    terminalId: actor.terminalId,
+    action: 'stock.receive',
+    entity: 'ingredient',
+    entityId: ingredient.id,
+    after: { grams: input.grams, costMinor: input.costMinor, note },
+  });
+  return { ingredientId: ingredient.id, ingredientName: ingredient.name, grams: await ingredientGramsOnHand(db, ingredient.id) };
 }
 
 /**

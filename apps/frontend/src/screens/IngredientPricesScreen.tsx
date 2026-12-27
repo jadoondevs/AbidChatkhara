@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useIngredientPriceHistory, useIngredientPriceTrends } from '../api/hooks.js';
 import type { IngredientPriceTrendLine } from '../api/types.js';
 import { ErrorBanner, Loading, Money } from '../components/ui.tsx';
-import { formatGrams } from './PurchasesScreen.tsx';
+import { formatGrams } from '../components/grams.ts';
 
 /** A short local date, e.g. "27 Dec 2026", from an ISO instant. */
 function shortDate(iso: string): string {

@@ -1,9 +1,10 @@
 import { paisa } from '@pos/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createUser } from '../identity/service.js';
-import { createIngredient } from '../inventory/service.js';
+import { createIngredient, recordStockReceipt } from '../inventory/service.js';
+import { createPartner } from '../partners/service.js';
 import { createTestDb } from '../platform/db/test-helpers.js';
-import { createPurchase } from '../purchases/service.js';
+import { createPurchase, createPurchaseCategory } from '../purchases/service.js';
 import { createSalaryPayment, createWorker } from '../salaries/service.js';
 import { createUtilityBill, createUtilityType } from '../utilities/service.js';
 import { ownerOverview } from './service.js';
@@ -27,9 +28,14 @@ describe('owner overview', () => {
     const admin = await createUser(ctx.db, { name: 'Admin', username: 'admin', password: '9999', role: 'admin' }, { actorId: null, terminalId: 'seed' });
     const actor = { actorId: admin.id, terminalId: 'till-1' };
 
+    // A purchase is a pure expense now (partner + category + amount): Rs 1000.
+    const partner = await createPartner(ctx.db, 'Supplier', actor);
+    const category = await createPurchaseCategory(ctx.db, { name: 'Groceries' }, actor);
+    await createPurchase(ctx.db, { partnerId: partner.id, categoryId: category.id, amountMinor: paisa(1000_00) }, actor);
+
     const chicken = await createIngredient(ctx.db, { name: 'Chicken' }, actor);
-    // A purchase: Rs 1000, 2kg of chicken (so stock is worth Rs 1000 too).
-    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 2000, costMinor: paisa(1000_00) }] }, actor);
+    // Stock is received on the inventory side with its cost: 2kg worth Rs 1000.
+    await recordStockReceipt(ctx.db, { ingredientId: chicken.id, grams: 2000, costMinor: paisa(1000_00) }, actor);
 
     const worker = await createWorker(ctx.db, { name: 'Cook', dailyRateMinor: paisa(500_00) }, actor);
     await createSalaryPayment(ctx.db, { workerId: worker.id, amountMinor: paisa(500_00) }, actor);

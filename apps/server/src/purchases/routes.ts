@@ -38,10 +38,10 @@ const purchaseSourceSchema = purchaseCategorySchema.extend({ isCashDrawer: z.boo
 const purchaseSchema = z.object({
   id: z.number().int(),
   shiftId: z.number().int().nullable(),
-  partnerId: z.number().int().nullable(),
-  partnerName: z.string().nullable(),
-  categoryId: z.number().int().nullable(),
-  categoryName: z.string().nullable(),
+  partnerId: z.number().int(),
+  partnerName: z.string(),
+  categoryId: z.number().int(),
+  categoryName: z.string(),
   description: z.string().nullable(),
   amountMinor: z.number().int(),
   sourceId: z.number().int().nullable(),
@@ -56,10 +56,6 @@ const purchaseSchema = z.object({
   voidedByName: z.string().nullable(),
   voidedAt: z.string().nullable(),
   voidReason: z.string().nullable(),
-  stockLines: z.array(
-    z.object({ ingredientId: z.number().int(), ingredientName: z.string(), grams: z.number().int(), costMinor: z.number().int() }),
-  ),
-  otherLines: z.array(z.object({ id: z.number().int(), description: z.string(), amountMinor: z.number().int() })),
 });
 
 const purchaseGroupLineSchema = z.object({ id: z.number().int(), name: z.string(), count: z.number().int(), totalMinor: z.number().int() });
@@ -228,22 +224,12 @@ export const purchasesRoutes: FastifyPluginAsync<PurchasesPluginOptions> = async
     {
       schema: {
         body: z.object({
-          // Partner/category are legacy and optional — new purchases carry
-          // neither (the ingredient-first rework).
-          partnerId: z.number().int().optional(),
-          categoryId: z.number().int().optional(),
-          amountMinor: paisaSchema.optional(),
+          partnerId: z.number().int(),
+          categoryId: z.number().int(),
+          amountMinor: paisaSchema,
           sourceId: z.number().int().optional(),
           description: z.string().max(200).optional(),
           note: z.string().max(500).optional(),
-          stockLines: z
-            .array(z.object({ ingredientId: z.number().int(), grams: z.number().int().positive(), costMinor: paisaSchema }))
-            .max(50)
-            .optional(),
-          otherLines: z
-            .array(z.object({ description: z.string().min(1).max(200), amountMinor: paisaSchema }))
-            .max(50)
-            .optional(),
         }),
         response: { 201: purchaseSchema },
       },
