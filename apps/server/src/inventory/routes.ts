@@ -17,6 +17,7 @@ import {
   setIngredientPar,
   setRecipeComponent,
   recipeCostingReport,
+  reorderSuggestions,
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
@@ -111,6 +112,25 @@ const stockVarianceReportSchema = z.object({
       wastageValueMinor: z.number().int(),
       adjustmentValueMinor: z.number().int(),
       netValueMinor: z.number().int(),
+    }),
+  ),
+});
+
+const reorderReportSchema = z.object({
+  totalEstimatedCostMinor: z.number().int(),
+  lookbackDays: z.number().int(),
+  byIngredient: z.array(
+    z.object({
+      ingredientId: z.number().int(),
+      ingredientName: z.string(),
+      unit: z.string(),
+      onHandGrams: z.number().int(),
+      parGrams: z.number().int(),
+      dailyUsageGrams: z.number().int(),
+      daysCover: z.number().nullable(),
+      suggestedGrams: z.number().int(),
+      avgCostPerKgMinor: z.number().int(),
+      estimatedCostMinor: z.number().int(),
     }),
   ),
 });
@@ -323,6 +343,15 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
     requireRole(request, reply, 'manager');
     return stockVarianceReport(db, resolveDateRange(request.query));
   });
+
+  app.get(
+    '/api/reports/reorder',
+    { schema: { querystring: z.object({ lookbackDays: z.coerce.number().int().min(1).max(90).optional() }), response: { 200: reorderReportSchema } } },
+    async (request, reply) => {
+      requireRole(request, reply, 'manager');
+      return reorderSuggestions(db, { lookbackDays: request.query.lookbackDays });
+    },
+  );
 
   app.get('/api/stock/valuation', { schema: { response: { 200: stockValuationSchema } } }, async (request, reply) => {
     requireRole(request, reply, 'manager');

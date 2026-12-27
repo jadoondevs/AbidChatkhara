@@ -1227,3 +1227,120 @@ export async function stockVarianceReport(
     totalNetValueMinor: sum(byIngredient.map((l) => l.netValueMinor)),
   };
 }
+
+// ---------------------------------------------------------------------
+// Reorder suggestions (phase 8): a shopping list from par + usage
+// ---------------------------------------------------------------------
+
+export interface ReorderLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly unit: string;
+  readonly onHandGrams: number;
+  readonly parGrams: number;
+  /** Average grams used per day over the lookback window. */
+  readonly dailyUsageGrams: number;
+  /** How many days the on-hand stock lasts at that rate; null with no usage. */
+  readonly daysCover: number | null;
+  /** How much to buy to get back to par (grams). */
+  readonly suggestedGrams: number;
+  readonly avgCostPerKgMinor: Paisa;
+  /** The suggested quantity valued at average cost. */
+  readonly estimatedCostMinor: Paisa;
+}
+
+export interface ReorderReport {
+  readonly byIngredient: ReorderLine[];
+  readonly totalEstimatedCostMinor: Paisa;
+  readonly lookbackDays: number;
+}
+
+/**
+ * A shopping list: every active ingredient at or below its reorder level
+ * (par), how much to buy to get back to par, how fast it is being used,
+ * how many days of cover are left, and what the suggested order would
+ * cost at average price. Most urgent (fewest days of cover) first.
+ *
+ * Ingredients with no par set raise no reorder — par is the opt-in.
+ * Usage is the net consumption over the lookback window (default 14 days).
+ */
+export async function reorderSuggestions(db: Kysely<Database>, opts: { lookbackDays?: number | undefined } = {}): Promise<ReorderReport> {
+  const lookbackDays = opts.lookbackDays && opts.lookbackDays > 0 ? Math.trunc(opts.lookbackDays) : 14;
+  const since = new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000).toISOString();
+
+  // Active ingredients with a par set, plus their on-hand grams.
+  const rows = await db
+    .selectFrom('ingredient')
+    .leftJoin('stock_movement', 'stock_movement.ingredient_id', 'ingredient.id')
+    .select((eb) => [
+      'ingredient.id as id',
+      'ingredient.name as name',
+      'ingredient.unit as unit',
+      'ingredient.par_grams as par_grams',
+      eb.fn.coalesce(eb.fn.sum('stock_movement.grams'), eb.lit(0)).as('grams'),
+    ])
+    .where('ingredient.active', '=', 1)
+    .where('ingredient.par_grams', '>', 0)
+    .groupBy(['ingredient.id', 'ingredient.name', 'ingredient.unit', 'ingredient.par_grams'])
+    .execute();
+
+  // Net consumption over the window per ingredient (consumption is negative,
+  // a void positive, so the net used is the negation of the sum).
+  const usageRows = await db
+    .selectFrom('stock_movement')
+    .select((eb) => ['ingredient_id as id', eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams')])
+    .where('reason', 'in', ['consumption', 'consumption_void'])
+    .where('created_at', '>=', since)
+    .groupBy('ingredient_id')
+    .execute();
+  const usedByIngredient = new Map<number, number>();
+  for (const row of usageRows) usedByIngredient.set(row.id, Math.max(0, -Number(row.grams)));
+
+  // Cost basis per ingredient (net purchases), for valuing the order.
+  const purchaseRows = await db
+    .selectFrom('stock_movement')
+    .select((eb) => ['ingredient_id as id', eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams'), eb.fn.coalesce(eb.fn.sum('cost_minor'), eb.lit(0)).as('cost')])
+    .where('reason', 'in', ['purchase', 'purchase_void'])
+    .groupBy('ingredient_id')
+    .execute();
+  const costPerKg = new Map<number, Paisa>();
+  for (const row of purchaseRows) {
+    const grams = Number(row.grams);
+    costPerKg.set(row.id, grams > 0 ? divideBy(mulQty(Number(row.cost) as Paisa, 1000), grams) : (0 as Paisa));
+  }
+
+  const byIngredient: ReorderLine[] = rows
+    .map((row) => {
+      const onHandGrams = Number(row.grams);
+      const parGrams = Number(row.par_grams);
+      const used = usedByIngredient.get(row.id) ?? 0;
+      const dailyUsageGrams = Math.round(used / lookbackDays);
+      const daysCover = dailyUsageGrams > 0 ? Math.round((onHandGrams / dailyUsageGrams) * 10) / 10 : null;
+      const suggestedGrams = Math.max(0, parGrams - onHandGrams);
+      const rate = costPerKg.get(row.id) ?? (0 as Paisa);
+      const estimatedCostMinor = suggestedGrams > 0 && rate > 0 ? divideBy(mulQty(rate, suggestedGrams), 1000) : (0 as Paisa);
+      return {
+        ingredientId: row.id,
+        ingredientName: row.name,
+        unit: row.unit,
+        onHandGrams,
+        parGrams,
+        dailyUsageGrams,
+        daysCover,
+        suggestedGrams,
+        avgCostPerKgMinor: rate,
+        estimatedCostMinor,
+      };
+    })
+    // Only things that actually need buying (at or below par).
+    .filter((l) => l.onHandGrams <= l.parGrams)
+    .sort((a, b) => {
+      // Fewest days of cover first; no-usage lines (null) after those.
+      if (a.daysCover === null && b.daysCover === null) return a.ingredientName.localeCompare(b.ingredientName);
+      if (a.daysCover === null) return 1;
+      if (b.daysCover === null) return -1;
+      return a.daysCover - b.daysCover || a.ingredientName.localeCompare(b.ingredientName);
+    });
+
+  return { byIngredient, totalEstimatedCostMinor: sum(byIngredient.map((l) => l.estimatedCostMinor)), lookbackDays };
+}

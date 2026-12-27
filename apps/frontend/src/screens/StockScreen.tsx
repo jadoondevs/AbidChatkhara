@@ -11,6 +11,7 @@ import {
   useStockOnHand,
   useStockValuation,
   useStockVarianceReport,
+  useReorderReport,
   type DateRange,
 } from '../api/hooks.js';
 import type { StockOnHandLine } from '../api/types.js';
@@ -78,6 +79,7 @@ export function StockScreen(): JSX.Element {
   const intake = useStockIntakeReport(range);
   const consumption = useStockConsumptionReport(range);
   const variance = useStockVarianceReport(range);
+  const reorder = useReorderReport();
 
   const managed = onHand.data?.find((l) => l.ingredientId === manageId) ?? null;
   const lowLines = (onHand.data ?? []).filter((l) => l.low);
@@ -117,6 +119,49 @@ export function StockScreen(): JSX.Element {
                     <span className="pill warn">{formatGrams(line.grams)}</span>
                   </td>
                   <td className="num">{formatGrams(line.parGrams)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Suggested order — how much to buy, and the estimated spend */}
+      {reorder.data && reorder.data.byIngredient.length > 0 && (
+        <div className="card col">
+          <h3 style={{ margin: 0 }}>Suggested order</h3>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Buy these back up to their reorder level. Usage and cover are from the last {reorder.data.lookbackDays} days; cost is estimated at
+            average price.
+          </p>
+          <div className="total-line grand">
+            <span>Estimated spend</span>
+            <Money minor={reorder.data.totalEstimatedCostMinor} />
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th className="num">On hand</th>
+                <th className="num">Buy</th>
+                <th className="num">Uses/day</th>
+                <th className="num">Days left</th>
+                <th className="num">Est. cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reorder.data.byIngredient.map((line) => (
+                <tr key={line.ingredientId}>
+                  <td>{line.ingredientName}</td>
+                  <td className="num">{formatGrams(line.onHandGrams)}</td>
+                  <td className="num">
+                    <strong>{formatGrams(line.suggestedGrams)}</strong>
+                  </td>
+                  <td className="num">{line.dailyUsageGrams > 0 ? formatGrams(line.dailyUsageGrams) : <span className="muted">—</span>}</td>
+                  <td className="num" style={line.daysCover !== null && line.daysCover <= 2 ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
+                    {line.daysCover === null ? <span className="muted">—</span> : `${line.daysCover}d`}
+                  </td>
+                  <td className="num">{line.estimatedCostMinor === 0 ? <span className="muted">—</span> : <Money minor={line.estimatedCostMinor} />}</td>
                 </tr>
               ))}
             </tbody>

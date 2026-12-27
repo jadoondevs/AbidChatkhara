@@ -9,6 +9,7 @@ import {
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
+  reorderSuggestions,
   setIngredientPar,
   stockAdjustmentReport,
   stockLedger,
@@ -179,6 +180,35 @@ describe('manual stock moves', () => {
     expect(l2.adjustmentGrams).toBe(200);
     expect(l2.adjustmentValueMinor).toBe(20_00);
     expect(l2.netValueMinor).toBe(-80_00);
+  });
+
+  it('suggests buying up to par for ingredients at or below it, valued at cost', async () => {
+    const { actor, chicken } = await setup();
+    // Buy 10kg for Rs 1000 → Rs 100/kg. Par at 8kg.
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 10000, costMinor: paisa(1000_00) }] }, actor);
+    await setIngredientPar(ctx.db, chicken.id, 8000, actor);
+
+    // 10kg on hand, above the 8kg par → not on the list.
+    expect((await reorderSuggestions(ctx.db)).byIngredient).toHaveLength(0);
+
+    // Waste 3kg → 7kg on hand, below par → suggest buying 1kg back to par.
+    await recordWastage(ctx.db, { ingredientId: chicken.id, grams: 3000 }, actor);
+    const report = await reorderSuggestions(ctx.db);
+    const line = report.byIngredient.find((l) => l.ingredientId === chicken.id)!;
+    expect(line.onHandGrams).toBe(7000);
+    expect(line.parGrams).toBe(8000);
+    expect(line.suggestedGrams).toBe(1000);
+    expect(line.avgCostPerKgMinor).toBe(100_00);
+    expect(line.estimatedCostMinor).toBe(100_00);
+    expect(line.daysCover).toBeNull(); // no consumption recorded
+    expect(report.totalEstimatedCostMinor).toBe(100_00);
+    expect(report.lookbackDays).toBe(14);
+  });
+
+  it('does not suggest reorder for an ingredient with no par set', async () => {
+    const { actor, chicken } = await setup();
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 100, costMinor: paisa(10_00) }] }, actor);
+    expect((await reorderSuggestions(ctx.db)).byIngredient).toHaveLength(0);
   });
 
   it('respects the date range', async () => {

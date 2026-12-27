@@ -17,6 +17,7 @@ import type {
   StockConsumptionReport,
   StockAdjustmentReport,
   StockVarianceReport,
+  ReorderReport,
   StockValuation,
   OwnerOverview,
   StockMovementEntry,
@@ -836,6 +837,13 @@ export function useStockConsumptionReport(params: DateRange): UseQueryResult<Sto
   });
 }
 
+export function useReorderReport(lookbackDays?: number): UseQueryResult<ReorderReport> {
+  return useQuery({
+    queryKey: ['reorder', lookbackDays ?? null],
+    queryFn: () => api.get<ReorderReport>(`/api/reports/reorder${query(lookbackDays ? { lookbackDays } : {})}`),
+  });
+}
+
 export function useStockVarianceReport(params: DateRange): UseQueryResult<StockVarianceReport> {
   return useQuery({
     queryKey: ['stock-variance', params],
@@ -875,7 +883,7 @@ export function useStockLedger(ingredientId: number | null): UseQueryResult<Stoc
 
 /** Every manual move refreshes the on-hand, the ledger and the reports. */
 function useStockMoveInvalidate() {
-  return useInvalidateOnSuccess(['stock', 'stock-ledger', 'stock-adjustments', 'stock-variance', 'stock-intake', 'stock-consumption', 'stock-valuation']);
+  return useInvalidateOnSuccess(['stock', 'stock-ledger', 'stock-adjustments', 'stock-variance', 'reorder', 'stock-intake', 'stock-consumption', 'stock-valuation']);
 }
 
 export function useRecordStockCount(): UseMutationResult<ManualStockResult, Error, { ingredientId: number; countedGrams: number; note?: string }> {

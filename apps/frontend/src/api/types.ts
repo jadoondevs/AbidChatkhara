@@ -571,6 +571,25 @@ export interface StockVarianceReport {
   totalNetValueMinor: Paisa;
 }
 
+export interface ReorderLine {
+  ingredientId: number;
+  ingredientName: string;
+  unit: string;
+  onHandGrams: number;
+  parGrams: number;
+  dailyUsageGrams: number;
+  daysCover: number | null;
+  suggestedGrams: number;
+  avgCostPerKgMinor: Paisa;
+  estimatedCostMinor: Paisa;
+}
+
+export interface ReorderReport {
+  byIngredient: ReorderLine[];
+  totalEstimatedCostMinor: Paisa;
+  lookbackDays: number;
+}
+
 export interface StockIntakeLine {
   ingredientId: number;
   ingredientName: string;
