@@ -18,6 +18,8 @@ import {
   setRecipeComponent,
   recipeCostingReport,
   reorderSuggestions,
+  ingredientPriceHistory,
+  ingredientPriceTrends,
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
@@ -133,6 +135,24 @@ const reorderReportSchema = z.object({
       estimatedCostMinor: z.number().int(),
     }),
   ),
+});
+
+const pricePointSchema = z.object({
+  purchaseId: z.number().int().nullable(),
+  at: z.string(),
+  grams: z.number().int(),
+  costMinor: z.number().int(),
+  costPerKgMinor: z.number().int(),
+});
+
+const ingredientPriceTrendSchema = z.object({
+  ingredientId: z.number().int(),
+  ingredientName: z.string(),
+  purchaseCount: z.number().int(),
+  lastPurchasedAt: z.string(),
+  latestCostPerKgMinor: z.number().int(),
+  previousCostPerKgMinor: z.number().int().nullable(),
+  changePct: z.number().nullable(),
 });
 
 const recipeCostingSchema = z.object({
@@ -350,6 +370,20 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
     async (request, reply) => {
       requireRole(request, reply, 'manager');
       return reorderSuggestions(db, { lookbackDays: request.query.lookbackDays });
+    },
+  );
+
+  app.get('/api/reports/ingredient-prices', { schema: { response: { 200: z.array(ingredientPriceTrendSchema) } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return ingredientPriceTrends(db);
+  });
+
+  app.get(
+    '/api/ingredients/:id/price-history',
+    { schema: { params: z.object({ id: z.coerce.number().int() }), response: { 200: z.array(pricePointSchema) } } },
+    async (request, reply) => {
+      requireRole(request, reply, 'manager');
+      return ingredientPriceHistory(db, request.params.id);
     },
   );
 

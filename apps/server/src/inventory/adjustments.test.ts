@@ -6,6 +6,8 @@ import { createPurchase } from '../purchases/service.js';
 import {
   createIngredient,
   ingredientGramsOnHand,
+  ingredientPriceHistory,
+  ingredientPriceTrends,
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
@@ -209,6 +211,33 @@ describe('manual stock moves', () => {
     const { actor, chicken } = await setup();
     await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 100, costMinor: paisa(10_00) }] }, actor);
     expect((await reorderSuggestions(ctx.db)).byIngredient).toHaveLength(0);
+  });
+
+  it('tracks each buy price per kg and the trend between the last two', async () => {
+    const { actor, chicken } = await setup();
+    // Two buys: 5kg for Rs 500 (Rs 100/kg), then 5kg for Rs 600 (Rs 120/kg).
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 5000, costMinor: paisa(500_00) }] }, actor);
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 5000, costMinor: paisa(600_00) }] }, actor);
+
+    const history = await ingredientPriceHistory(ctx.db, chicken.id);
+    expect(history).toHaveLength(2);
+    expect(history[0]?.costPerKgMinor).toBe(100_00);
+    expect(history[1]?.costPerKgMinor).toBe(120_00);
+
+    const trends = await ingredientPriceTrends(ctx.db);
+    const line = trends.find((l) => l.ingredientId === chicken.id)!;
+    expect(line.purchaseCount).toBe(2);
+    expect(line.latestCostPerKgMinor).toBe(120_00);
+    expect(line.previousCostPerKgMinor).toBe(100_00);
+    expect(line.changePct).toBe(20); // +20%
+  });
+
+  it('shows a single buy with no change percentage', async () => {
+    const { actor, chicken } = await setup();
+    await createPurchase(ctx.db, { stockLines: [{ ingredientId: chicken.id, grams: 1000, costMinor: paisa(100_00) }] }, actor);
+    const line = (await ingredientPriceTrends(ctx.db)).find((l) => l.ingredientId === chicken.id)!;
+    expect(line.previousCostPerKgMinor).toBeNull();
+    expect(line.changePct).toBeNull();
   });
 
   it('respects the date range', async () => {

@@ -20,6 +20,7 @@ import { RidersConfigScreen } from './screens/RidersConfigScreen.tsx';
 import { DashboardScreen } from './screens/DashboardScreen.tsx';
 import { MenuCostingScreen } from './screens/MenuCostingScreen.tsx';
 import { MenuEngineeringScreen } from './screens/MenuEngineeringScreen.tsx';
+import { IngredientPricesScreen } from './screens/IngredientPricesScreen.tsx';
 import { ReportsScreen } from './screens/ReportsScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { IngredientsConfigScreen } from './screens/IngredientsConfigScreen.tsx';
@@ -80,6 +81,7 @@ const MANAGEMENT = [
   { to: '/inventory', label: 'Inventory', minimum: 'manager' },
   { to: '/menu-costing', label: 'Menu margins', minimum: 'manager' },
   { to: '/menu-engineering', label: 'Menu engineering', minimum: 'manager' },
+  { to: '/ingredient-prices', label: 'Ingredient prices', minimum: 'manager' },
   { to: '/dashboard', label: 'Dashboard', minimum: 'manager' },
   { to: '/reports', label: 'Reports', minimum: 'manager' },
   { to: '/setup', label: 'Setup', minimum: 'manager' },
@@ -211,6 +213,14 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <MenuEngineeringScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/ingredient-prices"
+            element={
+              <RoleGate minimum="manager">
+                <IngredientPricesScreen />
               </RoleGate>
             }
           />

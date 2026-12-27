@@ -590,6 +590,24 @@ export interface ReorderReport {
   lookbackDays: number;
 }
 
+export interface PricePoint {
+  purchaseId: number | null;
+  at: string;
+  grams: number;
+  costMinor: Paisa;
+  costPerKgMinor: Paisa;
+}
+
+export interface IngredientPriceTrendLine {
+  ingredientId: number;
+  ingredientName: string;
+  purchaseCount: number;
+  lastPurchasedAt: string;
+  latestCostPerKgMinor: Paisa;
+  previousCostPerKgMinor: Paisa | null;
+  changePct: number | null;
+}
+
 export interface StockIntakeLine {
   ingredientId: number;
   ingredientName: string;

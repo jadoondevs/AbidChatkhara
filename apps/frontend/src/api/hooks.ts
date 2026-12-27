@@ -18,6 +18,8 @@ import type {
   StockAdjustmentReport,
   StockVarianceReport,
   ReorderReport,
+  IngredientPriceTrendLine,
+  PricePoint,
   StockValuation,
   OwnerOverview,
   StockMovementEntry,
@@ -834,6 +836,18 @@ export function useStockConsumptionReport(params: DateRange): UseQueryResult<Sto
   return useQuery({
     queryKey: ['stock-consumption', params],
     queryFn: () => api.get<StockConsumptionReport>(`/api/reports/stock-consumption${query({ ...params })}`),
+  });
+}
+
+export function useIngredientPriceTrends(): UseQueryResult<IngredientPriceTrendLine[]> {
+  return useQuery({ queryKey: ['ingredient-prices'], queryFn: () => api.get<IngredientPriceTrendLine[]>('/api/reports/ingredient-prices') });
+}
+
+export function useIngredientPriceHistory(ingredientId: number | null): UseQueryResult<PricePoint[]> {
+  return useQuery({
+    queryKey: ['ingredient-price-history', ingredientId],
+    queryFn: () => api.get<PricePoint[]>(`/api/ingredients/${ingredientId}/price-history`),
+    enabled: ingredientId !== null,
   });
 }
 

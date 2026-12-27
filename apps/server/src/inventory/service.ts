@@ -1344,3 +1344,118 @@ export async function reorderSuggestions(db: Kysely<Database>, opts: { lookbackD
 
   return { byIngredient, totalEstimatedCostMinor: sum(byIngredient.map((l) => l.estimatedCostMinor)), lookbackDays };
 }
+
+// ---------------------------------------------------------------------
+// Ingredient price history (phase 9): what each buy cost per kg, over time
+// ---------------------------------------------------------------------
+
+export interface PricePoint {
+  /** The purchase this buy belonged to, for cross-reference. */
+  readonly purchaseId: number | null;
+  readonly at: string;
+  readonly grams: number;
+  readonly costMinor: Paisa;
+  readonly costPerKgMinor: Paisa;
+}
+
+/**
+ * Every purchase intake of one ingredient, oldest first, with the price per
+ * kilogram each buy worked out to — so a price rise over time is plain to
+ * see. Reads the purchase stock movements directly (reason 'purchase');
+ * a later void of a purchase is a separate reversal and is not shown as a
+ * buy.
+ */
+export async function ingredientPriceHistory(db: Kysely<Database>, ingredientId: number): Promise<PricePoint[]> {
+  const rows = await db
+    .selectFrom('stock_movement')
+    .select(['ref_id as purchase_id', 'created_at', 'grams', 'cost_minor'])
+    .where('ingredient_id', '=', ingredientId)
+    .where('reason', '=', 'purchase')
+    .where('grams', '>', 0)
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .execute();
+  return rows.map((row) => {
+    const grams = Number(row.grams);
+    const costMinor = Number(row.cost_minor) as Paisa;
+    return {
+      purchaseId: row.purchase_id,
+      at: row.created_at,
+      grams,
+      costMinor,
+      costPerKgMinor: grams > 0 ? divideBy(mulQty(costMinor, 1000), grams) : (0 as Paisa),
+    };
+  });
+}
+
+export interface IngredientPriceTrendLine {
+  readonly ingredientId: number;
+  readonly ingredientName: string;
+  readonly purchaseCount: number;
+  readonly lastPurchasedAt: string;
+  readonly latestCostPerKgMinor: Paisa;
+  /** The buy before the latest, for comparison; null with only one buy. */
+  readonly previousCostPerKgMinor: Paisa | null;
+  /** Latest versus previous, as a percentage; null with only one buy. */
+  readonly changePct: number | null;
+}
+
+/**
+ * A price-watch across all ingredients bought: the latest cost per kilo,
+ * the one before it, and the percentage change — so a supplier's creeping
+ * prices surface. Biggest rise first; ingredients never purchased are
+ * left out.
+ */
+export async function ingredientPriceTrends(db: Kysely<Database>): Promise<IngredientPriceTrendLine[]> {
+  const rows = await db
+    .selectFrom('stock_movement')
+    .innerJoin('ingredient', 'ingredient.id', 'stock_movement.ingredient_id')
+    .select([
+      'stock_movement.ingredient_id as ingredient_id',
+      'ingredient.name as ingredient_name',
+      'stock_movement.created_at as created_at',
+      'stock_movement.id as id',
+      'stock_movement.grams as grams',
+      'stock_movement.cost_minor as cost_minor',
+    ])
+    .where('stock_movement.reason', '=', 'purchase')
+    .where('stock_movement.grams', '>', 0)
+    .orderBy('stock_movement.created_at', 'asc')
+    .orderBy('stock_movement.id', 'asc')
+    .execute();
+
+  // Collect per-ingredient buys in time order.
+  const byIngredient = new Map<number, { name: string; points: { at: string; perKg: Paisa }[] }>();
+  for (const row of rows) {
+    const grams = Number(row.grams);
+    if (grams <= 0) continue;
+    const perKg = divideBy(mulQty(Number(row.cost_minor) as Paisa, 1000), grams);
+    const entry = byIngredient.get(row.ingredient_id) ?? { name: row.ingredient_name, points: [] };
+    entry.points.push({ at: row.created_at, perKg });
+    byIngredient.set(row.ingredient_id, entry);
+  }
+
+  const lines: IngredientPriceTrendLine[] = [...byIngredient.entries()].map(([ingredientId, { name, points }]) => {
+    const latest = points[points.length - 1]!;
+    const previous = points.length >= 2 ? points[points.length - 2]! : null;
+    const changePct = previous && previous.perKg > 0 ? Math.round(ratio(sub(latest.perKg, previous.perKg), previous.perKg) * 1000) / 10 : null;
+    return {
+      ingredientId,
+      ingredientName: name,
+      purchaseCount: points.length,
+      lastPurchasedAt: latest.at,
+      latestCostPerKgMinor: latest.perKg,
+      previousCostPerKgMinor: previous ? previous.perKg : null,
+      changePct,
+    };
+  });
+
+  // Biggest price rise first; no-comparison lines (one buy) after, by name.
+  lines.sort((a, b) => {
+    if (a.changePct === null && b.changePct === null) return a.ingredientName.localeCompare(b.ingredientName);
+    if (a.changePct === null) return 1;
+    if (b.changePct === null) return -1;
+    return b.changePct - a.changePct || a.ingredientName.localeCompare(b.ingredientName);
+  });
+  return lines;
+}
