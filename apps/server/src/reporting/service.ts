@@ -1,9 +1,9 @@
-import { add, paisa, prorate, sub, sum, type Paisa } from '@pos/shared';
+import { add, divideBy, mulQty, paisa, prorate, sub, sum, type Paisa } from '@pos/shared';
 import type { Kysely } from 'kysely';
 import { listConsumptionRecords, type ConsumptionRecordSummary } from '../consumption/service.js';
 import { riderPayoutTotals, type RiderPayoutLine } from '../delivery/service.js';
 import { waiterPayoutTotals, type WaiterPayoutLine } from '../gratuity/service.js';
-import { stockOnHand, stockValuation } from '../inventory/service.js';
+import { recipeCostingReport, stockOnHand, stockValuation } from '../inventory/service.js';
 import { getActiveItemOwnership } from '../partners/service.js';
 import { purchaseReport } from '../purchases/service.js';
 import { salaryReport } from '../salaries/service.js';
@@ -864,4 +864,102 @@ export async function ownerOverview(db: Kysely<Database>, month: string): Promis
     lowStockCount,
     paymentMethodBreakdown: sales.paymentMethodBreakdown,
   };
+}
+
+// ---------------------------------------------------------------------
+// Menu engineering: dishes classified by popularity × profit margin
+// ---------------------------------------------------------------------
+
+/** The classic menu-engineering quadrants. */
+export type MenuClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
+
+export interface MenuEngineeringLine {
+  readonly itemId: number;
+  readonly itemName: string;
+  /** Units sold in the period (customer channel only). */
+  readonly qty: number;
+  /** This item's share of all classified units sold, 0–1. */
+  readonly qtyShare: number;
+  /** Profit per unit at the current price (price − recipe cost). */
+  readonly unitMarginMinor: Paisa;
+  /** Profit contributed over the period (unit margin × units sold). */
+  readonly totalMarginMinor: Paisa;
+  readonly popular: boolean;
+  readonly profitable: boolean;
+  readonly klass: MenuClass;
+}
+
+export interface MenuEngineeringReport {
+  readonly byItem: readonly MenuEngineeringLine[];
+  /** Popularity cutoff as a share of units: an item at or above it is
+   * "popular" (70% of an equal share of the menu — the classic rule). */
+  readonly popularityThreshold: number;
+  /** Margin cutoff: the mean unit margin across classified dishes. */
+  readonly avgUnitMarginMinor: Paisa;
+  readonly totalQty: number;
+}
+
+function classify(popular: boolean, profitable: boolean): MenuClass {
+  if (popular && profitable) return 'star';
+  if (popular && !profitable) return 'plowhorse';
+  if (!popular && profitable) return 'puzzle';
+  return 'dog';
+}
+
+/**
+ * Menu engineering over a period: every dish that has a costed recipe and
+ * a price is placed on the popularity × margin grid. Popularity is the
+ * item's share of units sold against the classic 70%-of-equal-share
+ * threshold; profitability is its unit margin against the menu's mean.
+ *
+ * A dish with a recipe but no sales in the period still appears (qty 0),
+ * because an unsold puzzle or dog is exactly what the owner wants to see.
+ */
+export async function menuEngineeringReport(db: Kysely<Database>, opts: DateRangeOptions = {}): Promise<MenuEngineeringReport> {
+  const costing = await recipeCostingReport(db);
+  // Only dishes with a known unit margin (recipe costed AND a price set)
+  // can be placed on the grid.
+  const costed = costing.byItem.filter((l) => l.priceMinor !== null && l.marginMinor !== null);
+  if (costed.length === 0) {
+    return { byItem: [], popularityThreshold: 0, avgUnitMarginMinor: paisa(0), totalQty: 0 };
+  }
+
+  // Units sold per base item over the period (customer sales only).
+  const mix = await itemMixReport(db, { ...opts, customerChannelOnly: true });
+  const qtyByItem = new Map<number, number>();
+  for (const row of mix) qtyByItem.set(row.itemId, (qtyByItem.get(row.itemId) ?? 0) + row.qty);
+
+  const itemCount = costed.length;
+  const totalQty = costed.reduce((acc, l) => acc + (qtyByItem.get(l.itemId) ?? 0), 0);
+  const popularityThreshold = (0.7 * 1) / itemCount;
+  const avgUnitMarginMinor = divideBy(
+    sum(costed.map((l) => l.marginMinor as Paisa)),
+    itemCount,
+  );
+
+  const byItem: MenuEngineeringLine[] = costed.map((l) => {
+    const qty = qtyByItem.get(l.itemId) ?? 0;
+    const qtyShare = totalQty > 0 ? qty / totalQty : 0;
+    const unitMarginMinor = l.marginMinor as Paisa;
+    const popular = totalQty > 0 && qtyShare >= popularityThreshold;
+    const profitable = unitMarginMinor >= avgUnitMarginMinor;
+    return {
+      itemId: l.itemId,
+      itemName: l.itemName,
+      qty,
+      qtyShare,
+      unitMarginMinor,
+      totalMarginMinor: mulQty(unitMarginMinor, qty),
+      popular,
+      profitable,
+      klass: classify(popular, profitable),
+    };
+  });
+
+  // Stars first, then plowhorses, puzzles, dogs; within a class, best
+  // total contribution first.
+  const order: Record<MenuClass, number> = { star: 0, plowhorse: 1, puzzle: 2, dog: 3 };
+  byItem.sort((a, b) => order[a.klass] - order[b.klass] || b.totalMarginMinor - a.totalMarginMinor || a.itemName.localeCompare(b.itemName));
+
+  return { byItem, popularityThreshold, avgUnitMarginMinor, totalQty };
 }

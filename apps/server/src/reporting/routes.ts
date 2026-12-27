@@ -12,6 +12,7 @@ import {
   consumptionReport,
   dailySalesReport,
   itemMixReport,
+  menuEngineeringReport,
   ownerOverview,
   partnerItemBills,
   partnerStatement,
@@ -91,6 +92,13 @@ export const reportingRoutes: FastifyPluginAsync<ReportingPluginOptions> = async
       return ownerOverview(db, request.query.month);
     },
   );
+
+  // Menu engineering — dishes on the popularity × margin grid.
+  app.get('/api/reports/menu-engineering', { schema: { querystring: dateRangeQuerySchema } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    const report = await menuEngineeringReport(db, resolveDateRange(request.query));
+    return sendReport(reply, request.query.format, report, report.byItem as unknown as Record<string, unknown>[]);
+  });
 
   app.get(
     '/api/reports/partners/:id/statement',

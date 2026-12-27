@@ -529,6 +529,27 @@ export interface RecipeCostingReport {
   byItem: RecipeCostLine[];
 }
 
+export type MenuClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
+
+export interface MenuEngineeringLine {
+  itemId: number;
+  itemName: string;
+  qty: number;
+  qtyShare: number;
+  unitMarginMinor: Paisa;
+  totalMarginMinor: Paisa;
+  popular: boolean;
+  profitable: boolean;
+  klass: MenuClass;
+}
+
+export interface MenuEngineeringReport {
+  byItem: MenuEngineeringLine[];
+  popularityThreshold: number;
+  avgUnitMarginMinor: Paisa;
+  totalQty: number;
+}
+
 export interface StockIntakeLine {
   ingredientId: number;
   ingredientName: string;

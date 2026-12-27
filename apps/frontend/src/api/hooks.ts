@@ -35,6 +35,7 @@ import type {
   ConsumptionReport,
   DailySalesReport,
   ItemMixLine,
+  MenuEngineeringReport,
   MenuItem,
   Modifier,
   ModifierGroup,
@@ -1042,6 +1043,13 @@ export function useItemMixReport(range: DateRange): UseQueryResult<ItemMixLine[]
   return useQuery({
     queryKey: ['report', 'item-mix', range],
     queryFn: () => api.get<ItemMixLine[]>(`/api/reports/item-mix${query({ ...range })}`),
+  });
+}
+
+export function useMenuEngineeringReport(range: DateRange): UseQueryResult<MenuEngineeringReport> {
+  return useQuery({
+    queryKey: ['report', 'menu-engineering', range],
+    queryFn: () => api.get<MenuEngineeringReport>(`/api/reports/menu-engineering${query({ ...range })}`),
   });
 }
 
