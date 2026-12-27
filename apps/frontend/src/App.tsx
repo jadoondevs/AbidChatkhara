@@ -18,6 +18,7 @@ import { PurchaseCategoryConfigScreen } from './screens/PurchaseCategoryConfigSc
 import { PurchaseSourceConfigScreen } from './screens/PurchaseSourceConfigScreen.tsx';
 import { RidersConfigScreen } from './screens/RidersConfigScreen.tsx';
 import { DashboardScreen } from './screens/DashboardScreen.tsx';
+import { MenuCostingScreen } from './screens/MenuCostingScreen.tsx';
 import { ReportsScreen } from './screens/ReportsScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { IngredientsConfigScreen } from './screens/IngredientsConfigScreen.tsx';
@@ -76,6 +77,7 @@ const MANAGEMENT = [
   // cashier+ task, so it sits with the back-office group not the live floor.
   { to: '/expenses', label: 'Expenses', minimum: 'cashier' },
   { to: '/inventory', label: 'Inventory', minimum: 'manager' },
+  { to: '/menu-costing', label: 'Menu margins', minimum: 'manager' },
   { to: '/dashboard', label: 'Dashboard', minimum: 'manager' },
   { to: '/reports', label: 'Reports', minimum: 'manager' },
   { to: '/setup', label: 'Setup', minimum: 'manager' },
@@ -191,6 +193,14 @@ export function App(): JSX.Element {
             element={
               <RoleGate minimum="manager">
                 <DashboardScreen />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="/menu-costing"
+            element={
+              <RoleGate minimum="manager">
+                <MenuCostingScreen />
               </RoleGate>
             }
           />

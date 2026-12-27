@@ -10,6 +10,7 @@ import type {
   Category,
   Ingredient,
   RecipeComponent,
+  RecipeCostingReport,
   RecipeCount,
   StockOnHandLine,
   StockIntakeReport,
@@ -845,6 +846,10 @@ export function useOwnerOverview(month: string): UseQueryResult<OwnerOverview> {
     queryKey: ['overview', month],
     queryFn: () => api.get<OwnerOverview>(`/api/reports/overview${query({ month })}`),
   });
+}
+
+export function useRecipeCosting(): UseQueryResult<RecipeCostingReport> {
+  return useQuery({ queryKey: ['recipe-costing'], queryFn: () => api.get<RecipeCostingReport>('/api/reports/recipe-costing') });
 }
 
 export function useStockValuation(): UseQueryResult<StockValuation> {

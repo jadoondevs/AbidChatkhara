@@ -16,6 +16,7 @@ import {
   setIngredientActive,
   setIngredientPar,
   setRecipeComponent,
+  recipeCostingReport,
   recordStockAdjustment,
   recordStockCount,
   recordWastage,
@@ -89,6 +90,21 @@ const stockAdjustmentReportSchema = z.object({
   totalWastageGrams: z.number().int(),
   byIngredient: z.array(
     z.object({ ingredientId: z.number().int(), ingredientName: z.string(), wastageGrams: z.number().int(), adjustmentGrams: z.number().int() }),
+  ),
+});
+
+const recipeCostingSchema = z.object({
+  byItem: z.array(
+    z.object({
+      itemId: z.number().int(),
+      itemName: z.string(),
+      componentCount: z.number().int(),
+      costMinor: z.number().int(),
+      hasAllCosts: z.boolean(),
+      priceMinor: z.number().int().nullable(),
+      marginMinor: z.number().int().nullable(),
+      marginPct: z.number().nullable(),
+    }),
   ),
 });
 
@@ -284,5 +300,10 @@ export const inventoryRoutes: FastifyPluginAsync<InventoryPluginOptions> = async
   app.get('/api/stock/valuation', { schema: { response: { 200: stockValuationSchema } } }, async (request, reply) => {
     requireRole(request, reply, 'manager');
     return stockValuation(db);
+  });
+
+  app.get('/api/reports/recipe-costing', { schema: { response: { 200: recipeCostingSchema } } }, async (request, reply) => {
+    requireRole(request, reply, 'manager');
+    return recipeCostingReport(db);
   });
 };

@@ -1,4 +1,4 @@
-import { divideBy, mulQty, sum, type Paisa } from '@pos/shared';
+import { divideBy, mulQty, ratio, sub, sum, type Paisa } from '@pos/shared';
 import type { Kysely, Transaction } from 'kysely';
 import { recordAudit } from '../identity/audit.js';
 import type { ActorContext } from '../identity/service.js';
@@ -1006,4 +1006,103 @@ export async function stockValuation(db: Kysely<Database>): Promise<StockValuati
   });
 
   return { totalMinor: sum(byIngredient.map((l) => l.valueMinor)), byIngredient };
+}
+
+// ---------------------------------------------------------------------
+// Recipe costing (phase 6): what each dish costs to make, and its margin
+// ---------------------------------------------------------------------
+
+/**
+ * One menu item's cost: the ingredient cost of making it (its recipe in
+ * grams, each priced at the ingredient's weighted-average purchase cost),
+ * its current selling price, and the margin between them.
+ */
+export interface RecipeCostLine {
+  readonly itemId: number;
+  readonly itemName: string;
+  readonly componentCount: number;
+  /** Ingredient cost to make one, in paisa. Ingredients with no purchase
+   * cost on record count as zero — see hasAllCosts. */
+  readonly costMinor: Paisa;
+  /** False when at least one ingredient in the recipe has no purchase cost
+   * yet, so the cost is a floor, not the whole story. */
+  readonly hasAllCosts: boolean;
+  /** Current selling price, or null when the item has none set. */
+  readonly priceMinor: Paisa | null;
+  /** Price less cost, or null with no price. May be negative. */
+  readonly marginMinor: Paisa | null;
+  /** Margin as a percentage of price (0–100+), or null with no/zero price. */
+  readonly marginPct: number | null;
+}
+
+export interface RecipeCostingReport {
+  readonly byItem: RecipeCostLine[];
+}
+
+/**
+ * Cost every active dish that has a recipe. The cost of one is the sum of
+ * its components, each `grams` priced at the ingredient's weighted-average
+ * purchase cost (the same basis as stock valuation). Dishes are listed
+ * thinnest margin first, so the ones to reprice surface at the top.
+ */
+export async function recipeCostingReport(db: Kysely<Database>): Promise<RecipeCostingReport> {
+  const components = await db
+    .selectFrom('recipe_component')
+    .innerJoin('item', 'item.id', 'recipe_component.item_id')
+    .select(['recipe_component.item_id as item_id', 'item.name as item_name', 'recipe_component.ingredient_id as ingredient_id', 'recipe_component.grams as grams'])
+    .where('item.active', '=', 1)
+    .execute();
+  if (components.length === 0) return { byItem: [] };
+
+  // Weighted-average cost basis per ingredient (net of voided purchases).
+  const basisRows = await db
+    .selectFrom('stock_movement')
+    .select((eb) => ['ingredient_id as id', eb.fn.coalesce(eb.fn.sum('grams'), eb.lit(0)).as('grams'), eb.fn.coalesce(eb.fn.sum('cost_minor'), eb.lit(0)).as('cost')])
+    .where('reason', 'in', ['purchase', 'purchase_void'])
+    .groupBy('ingredient_id')
+    .execute();
+  const basis = new Map<number, { grams: number; cost: Paisa }>();
+  for (const row of basisRows) basis.set(row.id, { grams: Number(row.grams), cost: Number(row.cost) as Paisa });
+
+  // Current price per item (the open price row, valid_to IS NULL).
+  const itemIds = [...new Set(components.map((c) => c.item_id))];
+  const priceRows = await db.selectFrom('item_price').select(['item_id', 'price_minor']).where('item_id', 'in', itemIds).where('valid_to', 'is', null).execute();
+  const priceByItem = new Map<number, Paisa>();
+  for (const row of priceRows) priceByItem.set(row.item_id, row.price_minor);
+
+  // Group components by item.
+  const byItemMap = new Map<number, { name: string; comps: { ingredientId: number; grams: number }[] }>();
+  for (const row of components) {
+    const entry = byItemMap.get(row.item_id) ?? { name: row.item_name, comps: [] };
+    entry.comps.push({ ingredientId: row.ingredient_id, grams: row.grams });
+    byItemMap.set(row.item_id, entry);
+  }
+
+  const byItem: RecipeCostLine[] = [...byItemMap.entries()].map(([itemId, { name, comps }]) => {
+    let hasAllCosts = true;
+    const costs: Paisa[] = comps.map((comp) => {
+      const b = basis.get(comp.ingredientId);
+      if (!b || b.grams <= 0) {
+        hasAllCosts = false;
+        return 0 as Paisa;
+      }
+      // Cost of `grams` at the average rate: (netCost × grams) ÷ netGrams.
+      return divideBy(mulQty(b.cost, comp.grams), b.grams);
+    });
+    const costMinor = sum(costs);
+    const priceMinor = priceByItem.get(itemId) ?? null;
+    const marginMinor = priceMinor !== null ? sub(priceMinor, costMinor) : null;
+    const marginPct = priceMinor !== null && priceMinor > 0 ? ratio(marginMinor as Paisa, priceMinor) * 100 : null;
+    return { itemId, itemName: name, componentCount: comps.length, costMinor, hasAllCosts, priceMinor, marginMinor, marginPct };
+  });
+
+  // Thinnest margin first (nulls — no price — last), then by name.
+  byItem.sort((a, b) => {
+    if (a.marginPct === null && b.marginPct === null) return a.itemName.localeCompare(b.itemName);
+    if (a.marginPct === null) return 1;
+    if (b.marginPct === null) return -1;
+    return a.marginPct - b.marginPct || a.itemName.localeCompare(b.itemName);
+  });
+
+  return { byItem };
 }

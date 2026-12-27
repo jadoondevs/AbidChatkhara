@@ -514,6 +514,21 @@ export interface StockOnHandLine {
   low: boolean;
 }
 
+export interface RecipeCostLine {
+  itemId: number;
+  itemName: string;
+  componentCount: number;
+  costMinor: Paisa;
+  hasAllCosts: boolean;
+  priceMinor: Paisa | null;
+  marginMinor: Paisa | null;
+  marginPct: number | null;
+}
+
+export interface RecipeCostingReport {
+  byItem: RecipeCostLine[];
+}
+
 export interface StockIntakeLine {
   ingredientId: number;
   ingredientName: string;
